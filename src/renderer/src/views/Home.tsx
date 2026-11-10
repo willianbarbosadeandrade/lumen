@@ -361,9 +361,7 @@ function HistoryPage() {
               {session.finalized
                 ? session.finalEngine === 'local'
                   ? ' · revisada no computador, com identificação de quem fala'
-                  : session.finalEngine === 'gemini'
-                    ? ' · revisada pelo Gemini, com identificação de quem fala'
-                    : ' · revisada do áudio completo'
+                  : ' · revisada do áudio completo'
                 : ''}
             </p>
             <ReviewNotice session={session} status={review[session.id]} />
@@ -682,10 +680,34 @@ function ShortcutRow({ sc }: { sc: ShortcutStatus }) {
 
 function ShortcutsCard() {
   const [status] = useShortcutStatus()
+  // Ubuntu com Wayland: o sistema não deixa apps registrarem atalhos; o Lumen cria nas configurações do Ubuntu.
+  const [system, setSystem] = useState<{ available: boolean; done?: boolean; error?: string }>({ available: false })
+  useEffect(() => void window.lumen.shortcuts.systemAvailable().then((available) => setSystem({ available })), [])
+  const blocked = status.length > 0 && status.every((s) => !s.ok)
   return (
     <section className="card">
       <h3>Atalhos</h3>
-      <p className="muted small">Clique num atalho e pressione a nova combinação (Esc cancela). Se outro app já usar a combinação, o Lumen avisa.</p>
+      {system.available && blocked ? (
+        <div className="notice-line">
+          {system.done
+            ? 'Atalhos criados nas configurações do Ubuntu (Teclado → Atalhos personalizados). Já podem ser usados.'
+            : 'Neste Ubuntu os atalhos ficam nas configurações do sistema.'}{' '}
+          {!system.done && (
+            <button
+              className="primary xs"
+              onClick={async () => {
+                const r = await window.lumen.shortcuts.installSystem()
+                setSystem((x) => ({ ...x, done: r.ok, error: r.error }))
+              }}
+            >
+              Criar atalhos no Ubuntu
+            </button>
+          )}
+          {system.error && <span className="error small"> {system.error}</span>}
+        </div>
+      ) : (
+        <p className="muted small">Clique num atalho e pressione a nova combinação (Esc cancela). Se outro app já usar a combinação, o Lumen avisa.</p>
+      )}
       <ul className="shortcut-list">
         {status.map((sc) => (
           <ShortcutRow key={sc.name} sc={sc} />
@@ -869,7 +891,6 @@ function SettingsPage() {
               Crie uma chave grátis em{' '}
               <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a> (só precisa de uma conta Google).
             </p>
-            <ModelField label="Modelo Gemini" value={s.geminiModel} options={['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']} onSave={(v) => void patch({ geminiModel: v })} />
             <KeyField name="gemini" label="Chave do Gemini" saved={keys.gemini} />
           </>
         )}
@@ -878,7 +899,6 @@ function SettingsPage() {
             <p className="muted small">
               Chave grátis em <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">console.groq.com/keys</a>. Muito rápido, mas os modelos padrão não leem a tela. A mesma chave serve para a transcrição.
             </p>
-            <ModelField label="Modelo Groq" value={s.groqModel} options={['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant']} onSave={(v) => void patch({ groqModel: v })} />
             <KeyField name="groq" label="Chave da Groq" saved={keys.groq} />
           </>
         )}
@@ -911,15 +931,6 @@ function SettingsPage() {
         {s.transcriptionProvider === 'groq' && s.provider !== 'groq' && <KeyField name="groq" label="Chave da Groq" saved={keys.groq} />}
         {s.transcriptionProvider === 'openai' && s.provider !== 'openai' && <KeyField name="openai" label="Chave da OpenAI" saved={keys.openai} />}
         <p className="muted small">A Groq transcreve de graça (limite diário generoso). A OpenAI é paga.</p>
-        <label>
-          <span>Revisão final (ao parar a gravação)</span>
-          <select value={s.finalTranscriber} onChange={(e) => void patch({ finalTranscriber: e.target.value as Settings['finalTranscriber'] })}>
-            <option value="auto">Automático: no computador se instalado, senão Whisper na nuvem</option>
-            <option value="local">No computador · identifica quem fala, nada sai do Mac</option>
-            <option value="whisper">Whisper na nuvem (Groq/OpenAI) · só texto</option>
-            <option value="gemini">Gemini · identifica quem fala (experimental)</option>
-          </select>
-        </label>
         <div className="row">
           <label className="grow">
             <span>Idioma falado</span>

@@ -2,7 +2,7 @@
 
 **Copiloto de IA para desktop.** É uma barra flutuante que fica sobre qualquer app: ouve a conversa, lê a tela quando você pede, sugere o que responder, age sobre o texto selecionado e guarda cada sessão com a transcrição revisada e um resumo.
 
-`Electron` · `React 19` · `TypeScript` · macOS · Windows · Linux · v0.3.6
+`Electron` · `React 19` · `TypeScript` · macOS · Windows · Linux · v0.3.7
 
 <!-- TODO: adicionar um GIF da barra em uso (docs/demo.gif) -->
 
@@ -58,7 +58,7 @@ Projeto autoral, escrito do zero a partir de uma lista de funcionalidades observ
 - **Tolerância a falhas nos provedores.** Detecta modelo aposentado (404) e troca para o mais novo, faz até 3 tentativas em 429/5xx e, se o provedor principal continuar fora, usa outro com chave configurada.
 - **Ollama pela API nativa** (`/api/chat`), porque só ela aceita `num_ctx`, `keep_alive` e `think`. Há também um orçamento de contexto calculado por memória disponível.
 - **Filtro de eco e de alucinação.** Remove falas do microfone que repetem o áudio dos alto-falantes e frases típicas que o Whisper inventa em silêncio.
-- **Gravação que não se perde.** Cada segundo de áudio vai direto para o disco, em partes de 5 minutos. Ao parar, a barra fica livre na hora e a revisão roda em segundo plano, parte por parte (Gemini → Whisper → trecho ao vivo), com limite de tempo em toda chamada e "Tentar de novo" só do que faltou. Ao abrir, o app revisa sozinho gravações que ficaram pela metade.
+- **Gravação que não se perde.** Cada segundo de áudio vai direto para o disco, em partes de 5 minutos. Ao parar, a barra fica livre na hora e a revisão roda em segundo plano, parte por parte (no computador → Whisper na nuvem → trecho ao vivo), com limite de tempo em toda chamada e "Tentar de novo" só do que faltou. Ao abrir, o app revisa sozinho gravações que ficaram pela metade.
 - **Resumo da reunião inteira.** Quando a transcrição não cabe no modelo (ex.: Ollama), o resumo é feito em etapas: anota cada bloco e depois junta. Registro de diagnóstico em `~/Library/Logs/Lumen/main.log`.
 - **Sem compilar nada.** O único módulo nativo (sherpa-onnx) vem pré-compilado para macOS, Windows e Linux; não há SQLite nem node-gyp.
 
@@ -82,10 +82,10 @@ npm run dev          # desenvolvimento com recarga automática
 npm run typecheck    # checagem de tipos (roda antes de todo build)
 npm run app          # macOS: build (.dmg em ~/Library/Caches/Lumen-build, fora do iCloud) e instala em /Applications
 npm run dist:win     # Windows: instalador NSIS
-npm run dist:linux   # Linux: AppImage + .deb, x64 e ARM64
+npm run dist:linux   # Linux: .deb (x64 e ARM64)
 ```
 
-**No Ubuntu, instale pelo `.deb`** (`sudo apt install ./Lumen-<versão>-<arquitetura>.deb`). Ele instala a proteção do Chromium do jeito que o Ubuntu 24.04+ exige e já traz o `xdotool`/`wtype`. O AppImage não abre direto nesses sistemas: o Ubuntu bloqueia o sandbox do Chromium (é preciso abrir com `--no-sandbox`) e, no ARM64, o inicializador do AppImage ainda procura a `libz.so`, que não vem instalada.
+**No Linux, instale pelo `.deb`** (`sudo apt install ./Lumen-<versão>-<arquitetura>.deb`): ele já traz o `xdotool`/`wtype` e o sandbox do Chromium configurado como o Ubuntu 24.04+ exige. No Ubuntu com Wayland, os atalhos são criados nas configurações do sistema pelo botão em Configurações → Atalhos; também dá para usar `lumen --gravar`, `--barra`, `--perguntar`, `--sugerir` e `--texto`.
 
 No macOS, o build cria uma única vez um certificado autoassinado "Lumen Dev" no Keychain. Assim as permissões de microfone, tela e acessibilidade não se perdem a cada rebuild.
 
@@ -105,8 +105,7 @@ Funcional no macOS (Apple Silicon). No Ubuntu 25.04 ARM64 (VM), o `.deb` instala
 
 - [ ] Testar o instalador e uma gravação completa em Windows 10/11
 - [x] .deb em Ubuntu 25.04 ARM64 (Wayland): instala, abre e transcreve no computador
-- [ ] Atalhos globais no Ubuntu com Wayland (hoje só na sessão Xorg; no Wayland, usar a bandeja e a barra)
-- [ ] AppImage no Ubuntu 24.04+ (sandbox do Chromium e `libz.so` no ARM64)
+- [x] Atalhos no Ubuntu com Wayland (criados nas configurações do sistema)
 - [ ] Gravação com microfone no Linux
 - [x] Transcrição final no computador, com identificação de quem falou
 - [ ] Transcrição ao vivo também local, para um modo 100% offline

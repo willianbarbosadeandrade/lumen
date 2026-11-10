@@ -27,13 +27,12 @@ export const DEFAULT_SETTINGS: Settings = {
   provider: 'gemini',
   anthropicModel: 'claude-sonnet-5-5',
   openaiModel: 'gpt-5-mini',
-  geminiModel: 'gemini-3.8-flash',
+  geminiModel: 'gemini-flash-latest', // apelido oficial: sempre o Flash atual
   groqModel: 'openai/gpt-oss-120b',
   ollamaModel: 'gemma3',
   ollamaUrl: 'http://localhost:11434',
   ollamaContext: 8192,
   autoStopMinutes: 10,
-  finalTranscriber: 'auto',
   transcriptionProvider: 'groq',
   transcriptionLanguage: 'auto', // fixar um idioma faz o Whisper traduzir falas em outro idioma
   answerLanguage: 'Português do Brasil',

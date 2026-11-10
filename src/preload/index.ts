@@ -96,6 +96,8 @@ const api = {
   },
   shortcuts: {
     status: (): Promise<ShortcutStatus[]> => ipcRenderer.invoke('shortcuts:status'),
+    systemAvailable: (): Promise<boolean> => ipcRenderer.invoke('shortcuts:systemAvailable'),
+    installSystem: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('shortcuts:installSystem'),
     set: (name: ShortcutName, accel: string | null): Promise<ShortcutStatus[]> => ipcRenderer.invoke('shortcuts:set', name, accel),
     pause: (): Promise<void> => ipcRenderer.invoke('shortcuts:pause'),
     resume: (): Promise<ShortcutStatus[]> => ipcRenderer.invoke('shortcuts:resume'),

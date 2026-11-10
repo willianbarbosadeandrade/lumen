@@ -3,7 +3,6 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { AudioPart, FinalizeStatus, Session, Settings, TranscriptLine } from '@shared/types'
 import { getMode, getSession, getSettings, sessionAudioDir, updateSession } from './store'
-import { geminiAvailable, transcribeWithGemini } from './geminiAudio'
 import { transcribeFile, transcriptionAvailable } from './transcribe'
 import { beginLocalSession, localAvailable, transcribeLocal } from './localStt'
 import type { SttSpeaker } from './sttWorker'
@@ -50,7 +49,7 @@ export function mergeAdjacent(lines: Line[], gapMs = 1500): TranscriptLine[] {
 
 /** Resultado de uma parte, guardado em disco para não refazer o que já deu certo. */
 interface PartResult {
-  engine: 'local' | 'gemini' | 'whisper'
+  engine: 'local' | 'whisper'
   lines: { label?: string; text: string; offsetMs: number; endMs: number }[]
   /** Impressões de voz (motor local), para reconhecer as mesmas pessoas ao retomar. */
   speakers?: SttSpeaker[]
@@ -58,16 +57,9 @@ interface PartResult {
 
 type Engine = PartResult['engine']
 
-/**
- * Ordem dos motores na revisão final. Automático: no computador (se os modelos estiverem
- * instalados) e, se falhar, o Whisper na nuvem. O Gemini só entra quando escolhido.
- */
-function engineOrder(pref: Settings['finalTranscriber']): Engine[] {
-  const cloud: Engine[] = transcriptionAvailable() ? ['whisper'] : []
-  const local: Engine[] = localAvailable() ? ['local'] : []
-  if (pref === 'whisper') return cloud
-  if (pref === 'gemini') return [...(geminiAvailable() ? (['gemini'] as Engine[]) : []), ...cloud]
-  return [...local, ...cloud]
+/** Ordem dos motores: no computador (se os modelos estiverem instalados) e, se falhar, o Whisper na nuvem. */
+function engineOrder(): Engine[] {
+  return [...(localAvailable() ? (['local'] as Engine[]) : []), ...(transcriptionAvailable() ? (['whisper'] as Engine[]) : [])]
 }
 
 const cacheFile = (dir: string, part: AudioPart) => join(dir, `${part.file}.final.json`)
@@ -109,14 +101,6 @@ async function transcribePart(
           engine,
           lines: r.lines.map((l) => ({ label: l.label, text: l.text, offsetMs: Math.round(l.start * 1000), endMs: Math.round(l.end * 1000) })),
           speakers: r.speakers
-        }
-      }
-      if (engine === 'gemini') {
-        if (!wavPath || !existsSync(wavPath)) continue
-        const items = await transcribeWithGemini(readFileSync(wavPath), prefix, context, known)
-        return {
-          engine,
-          lines: items.map((it, i) => ({ label: it.speaker, text: it.text, offsetMs: it.offsetMs, endMs: items[i + 1]?.offsetMs ?? it.offsetMs }))
         }
       }
       const segments = await transcribeFile(readFileSync(join(dir, part.file)), part.mime, context)
@@ -161,8 +145,7 @@ export async function finalizeSession(id: string, opts: { force?: boolean; onSta
   running.add(id)
   try {
     const live = session.liveTranscript ?? session.transcript
-    const pref = getSettings().finalTranscriber
-    let order = engineOrder(pref)
+    let order = engineOrder()
     // Um motor que falha sai da fila no resto desta revisão (senão cada parte esperaria por ele de novo).
     const onEngineError = (engine: Engine, msg: string) => {
       log.warn(`[finalize] ${engine} falhou (${msg}); seguindo com ${order.filter((e) => e !== engine).join(' → ') || 'a versão ao vivo'}`)
@@ -252,7 +235,7 @@ export async function finalizeSession(id: string, opts: { force?: boolean; onSta
       s.liveTranscript = s.liveTranscript ?? s.transcript
       s.transcript = finalLines
       s.finalized = true
-      s.finalEngine = engines.has('local') ? 'local' : engines.has('gemini') ? 'gemini' : 'whisper'
+      s.finalEngine = engines.has('local') ? 'local' : 'whisper'
       s.finalState = state
       s.finalError = fallbackParts ? errors[0] : undefined
     })

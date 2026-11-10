@@ -20,6 +20,7 @@ import { transcribeChunk } from './transcribe'
 import { echoesOf, isEcho } from './transcript'
 import { finalizeSession, finalizeStatuses } from './finalize'
 import { captureConsole, log, logPath } from './log'
+import { cliAction, gnomeShortcutsAvailable, installGnomeShortcuts } from './linuxShortcuts'
 import { cancelDownload, downloadModels, localModelsStatus, stopLocalStt } from './localStt'
 import {
   allWindows,
@@ -426,6 +427,20 @@ function registerIpc(): void {
   // Pausa os atalhos enquanto o usuário grava uma combinação nova.
   ipcMain.handle('shortcuts:pause', () => globalShortcut.unregisterAll())
   ipcMain.handle('shortcuts:resume', () => registerShortcuts())
+  // Ubuntu/GNOME com Wayland: cria os atalhos nas configurações do sistema.
+  ipcMain.handle('shortcuts:systemAvailable', () => gnomeShortcutsAvailable())
+  ipcMain.handle('shortcuts:installSystem', () => {
+    const custom = store.getSettings().shortcuts ?? {}
+    const list = (Object.keys(SHORTCUTS) as ShortcutName[]).map((name) => ({ name, label: SHORTCUTS[name].label, accel: custom[name] ?? SHORTCUTS[name].accel }))
+    try {
+      installGnomeShortcuts(list, process.env.APPIMAGE ?? process.execPath)
+      log.info('[atalhos] criados nas configurações do GNOME')
+      return { ok: true }
+    } catch (e) {
+      log.warn('[atalhos] GNOME:', (e as Error).message)
+      return { ok: false, error: (e as Error).message }
+    }
+  })
 
   // Registro em arquivo e estado da gravação vindo da barra
   ipcMain.on('log', (_e, message: string) => log.warn('[barra]', String(message).slice(0, 2000)))
@@ -615,7 +630,12 @@ function registerIpc(): void {
 }
 
 // ---------- Ciclo de vida ----------
-app.on('second-instance', () => openMain('home'))
+// Segunda abertura: `lumen --gravar` (atalhos do sistema) executa a ação no Lumen que já está aberto.
+app.on('second-instance', (_e, argv) => {
+  const action = cliAction(argv)
+  if (action) void onShortcut(action)
+  else openMain('home')
+})
 
 app.whenReady().then(() => {
   store.ensureDirs()
@@ -636,6 +656,9 @@ app.whenReady().then(() => {
   const startedAtLogin = app.getLoginItemSettings().wasOpenedAtLogin || process.argv.includes('--hidden')
   onBarCreated(watchBar)
   createBar(settings.onboardingDone && !settings.launchHidden && !startedAtLogin)
+  // Aberto por um atalho do sistema (ex.: `lumen --gravar`): executa a ação quando a barra carregar.
+  const firstAction = cliAction(process.argv)
+  if (firstAction) setTimeout(() => void onShortcut(firstAction), 2500)
   // Revisa (uma de cada vez) as gravações que ficaram sem revisão: sessões interrompidas e revisões que não terminaram.
   const pending = [...new Set([...orphans, ...store.sessionsPendingReview()])].filter((id) => store.getSession(id)?.audio?.length)
   if (pending.length) log.info(`[app] ${pending.length} sessão(ões) aguardando revisão: ${pending.join(', ')}`)

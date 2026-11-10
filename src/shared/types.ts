@@ -30,7 +30,6 @@ export interface Settings {
   ollamaUrl: string
   ollamaContext: number
   autoStopMinutes: number
-  finalTranscriber: 'auto' | 'local' | 'gemini' | 'whisper'
   transcriptionProvider: TranscriptionProviderId
   transcriptionLanguage: string
   answerLanguage: string

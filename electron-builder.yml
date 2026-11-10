@@ -72,11 +72,10 @@ nsis:
 linux:
   # Só o módulo de transcrição da arquitetura do instalador (x64 ou arm64).
   files: ['out/**', 'package.json', 'resources/**', '!**/*.map', '!dist/**', '!releases/**', '!node_modules/sherpa-onnx-{darwin,win}-*/**', '!node_modules/sherpa-onnx-linux-!(${arch})/**']
+  # Só .deb: instala o sandbox do Chromium do jeito que o Ubuntu 24.04+ exige (o AppImage não abre lá).
   target:
-    - target: AppImage
-      arch: [x64]
     - target: deb
-      arch: [x64]
+      arch: [x64, arm64]
   icon: build/icon.png
   category: Utility
   executableName: lumen
