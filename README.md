@@ -103,12 +103,15 @@ No macOS, o build cria uma única vez um certificado autoassinado "Lumen Dev" no
 
 ## Estado atual e próximos passos
 
-Funcional no macOS (Apple Silicon). No Ubuntu 25.04 ARM64 (VM), o `.deb` instala e abre normalmente e a transcrição no computador funciona com identificação de quem falou; gravação com microfone ainda não foi testada lá. O Windows ainda precisa de teste em máquina real.
+Funcional no macOS (Apple Silicon), testado em gravações reais com legenda traduzida e filtros de transcrição. No Ubuntu 25.04 ARM64 (VM), o `.deb` instala e abre normalmente, a barra fica sempre visível, os atalhos são criados sozinhos, a gravação começa sem diálogo e a transcrição no computador identifica quem falou. A gravação com som de verdade ainda não foi verificada lá, porque o áudio da VM no VirtualBox (ARM) não funciona. O Windows ainda precisa de teste em máquina real. Mudanças por versão no [CHANGELOG](CHANGELOG.md).
 
 - [ ] Testar o instalador e uma gravação completa em Windows 10/11
 - [x] .deb em Ubuntu 25.04 ARM64 (Wayland): instala, abre e transcreve no computador
 - [x] Atalhos no Ubuntu com Wayland (criados nas configurações do sistema)
-- [ ] Gravação com microfone no Linux
+- [x] Gravação no Linux: barra sempre visível e áudio do sistema sem o diálogo "Compartilhar Tela"
+- [ ] Gravação com som real no Linux (máquina física)
+- [x] Legenda traduzida ao vivo ([docs](docs/legenda-traduzida.md))
+- [x] Filtros contra fala inventada na transcrição ao vivo ([docs](docs/transcricao.md))
 - [x] Transcrição final no computador, com identificação de quem falou
 - [ ] Transcrição ao vivo também local, para um modo 100% offline
 - [ ] Ativar `sandbox: true` nas janelas do Electron
