@@ -13,6 +13,9 @@ const MIN_SEGMENT_MS = 3000
 const MAX_SEGMENT_MS = 25000
 const SILENCE_CUT_MS = 1200
 const DISCARD_SILENT_MS = 8000
+// Voz de verdade dura: o trecho só conta como fala com pelo menos 300 ms acima do limiar.
+// Estalos, teclado e batidas na mesa (que o Whisper transforma em "Tch.") ficam de fora.
+const MIN_VOICED_TICKS = 3
 // Arquivos da gravação completa: um arquivo independente a cada 5 minutos (cabe num pedido ao Gemini).
 const ARCHIVE_PART_MS = 5 * 60 * 1000
 
@@ -25,6 +28,7 @@ interface Segment {
   rec: MediaRecorder
   parts: Blob[]
   voiced: boolean
+  voicedTicks: number
   startedAt: number
 }
 
@@ -69,7 +73,7 @@ export class SpeechChunker {
   private startSegment(): void {
     if (this.stopped) return
     const rec = new MediaRecorder(this.stream, this.mime ? { mimeType: this.mime } : undefined)
-    const seg: Segment = { rec, parts: [], voiced: false, startedAt: Date.now() }
+    const seg: Segment = { rec, parts: [], voiced: false, voicedTicks: 0, startedAt: Date.now() }
     rec.ondataavailable = (e) => e.data.size && seg.parts.push(e.data)
     rec.onstop = () => {
       if (seg.voiced && seg.parts.length) {
@@ -97,7 +101,7 @@ export class SpeechChunker {
     this.level = Math.min(1, r * 12)
     if (r > this.threshold) {
       this.lastVoice = now
-      seg.voiced = true
+      if (++seg.voicedTicks >= MIN_VOICED_TICKS) seg.voiced = true
     }
     const age = now - seg.startedAt
     const silentFor = now - this.lastVoice

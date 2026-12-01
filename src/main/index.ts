@@ -571,7 +571,7 @@ function registerIpc(): void {
     enabled: () => store.getSettings().translateOthers,
     language: () => store.getSettings().answerLanguage,
     complete: (system, user) =>
-      streamCompletion({ system, turns: [{ role: 'user', text: user }], maxTokens: 1500, signal: AbortSignal.timeout(30_000), onText: () => {} }),
+      streamCompletion({ system, turns: [{ role: 'user', text: user }], maxTokens: 1500, quick: true, signal: AbortSignal.timeout(30_000), onText: () => {} }),
     apply: (sessionId, id, translation) => {
       let updated: TranscriptLine | undefined
       store.updateSession(sessionId, (s) => {
@@ -587,7 +587,8 @@ function registerIpc(): void {
   // Transcrição: o renderer manda pedaços de áudio já filtrados por silêncio.
   ipcMain.handle('transcribe:chunk', async (_e, p: { sessionId: string; speaker: Speaker; audio: ArrayBuffer; mime: string; at: number }) => {
     // O final do que já foi dito vai como contexto: mantém nomes e termos consistentes.
-    const context = (store.getSession(p.sessionId)?.transcript ?? []).slice(-6).map((l) => l.text).join(' ')
+    // Só falas da mesma fonte: o ruído do microfone não contamina o contexto do áudio dos outros (e vice-versa).
+    const context = (store.getSession(p.sessionId)?.transcript ?? []).filter((l) => l.speaker === p.speaker).slice(-6).map((l) => l.text).join(' ')
     const text = await transcribeChunk(p.audio, p.mime, context)
     if (!text) return null
     const line = { id: randomUUID(), speaker: p.speaker, text, at: p.at }

@@ -1,4 +1,5 @@
 import { getKey, getSettings } from './store'
+import { cleanSpeech, keepSegment, type WhisperSegment } from './transcript'
 
 // Frases que modelos de transcrição costumam "alucinar" em trechos de silêncio ou ruído.
 const HALLUCINATIONS = [
@@ -9,6 +10,8 @@ const HALLUCINATIONS = [
   /^tchau[.!]?$/i,
   /^\.+$/,
   /^♪+$/,
+  // Palavra solta que o Whisper escreve diante de ruído ou eco curto.
+  /^(so|you)[.!?]?$/i,
   // Frases que o Whisper inventa com silêncio ou som de fundo (vêm de legendas usadas no treino).
   /субтитр/i,
   /dimatorzok/i,
@@ -76,9 +79,12 @@ export async function transcribeChunk(audio: ArrayBuffer, mime: string, context 
   if (p.language) form.append('language', p.language)
   if (context) form.append('prompt', context.slice(-400))
   form.append('temperature', '0')
-  form.append('response_format', 'json')
-  const json = (await post(form, p, 45_000)) as { text?: string }
-  const text = (json.text ?? '').trim()
+  // Groq (Whisper): verbose_json traz a confiança de cada trecho, usada para descartar o que foi
+  // inventado a partir de ruído ou eco. O modelo da OpenAI só responde em json.
+  form.append('response_format', p.id === 'groq' ? 'verbose_json' : 'json')
+  const json = (await post(form, p, 45_000)) as { text?: string; segments?: WhisperSegment[] }
+  const raw = json.segments ? json.segments.filter(keepSegment).map((s) => s.text.trim()).join(' ') : (json.text ?? '')
+  const text = cleanSpeech(raw.trim())
   return isHallucination(text) ? '' : text
 }
 
@@ -111,13 +117,10 @@ export async function transcribeFile(audio: Buffer, mime: string, vocabulary = '
   if (vocabulary) form.append('prompt', vocabulary.slice(0, 400))
   form.append('temperature', '0')
   form.append('response_format', 'verbose_json')
-  const json = (await post(form, p, 240_000)) as {
-    text?: string
-    segments?: { start: number; end: number; text: string; no_speech_prob?: number; avg_logprob?: number }[]
-  }
+  const json = (await post(form, p, 240_000)) as { text?: string; segments?: WhisperSegment[] }
   const segments = json.segments ?? (json.text ? [{ start: 0, end: 0, text: json.text }] : [])
   return segments
-    .filter((s) => !((s.no_speech_prob ?? 0) > 0.6 && (s.avg_logprob ?? 0) < -0.8))
+    .filter(keepSegment)
     .map((s) => ({ start: s.start, end: s.end, text: s.text.trim() }))
     .filter((s) => !isHallucination(s.text))
 }

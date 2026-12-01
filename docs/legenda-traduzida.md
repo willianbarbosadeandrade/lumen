@@ -17,6 +17,11 @@ Durante uma gravação, o Lumen pode traduzir o que **os outros participantes** 
 
 O objetivo é acompanhar uma reunião em outra língua sem trocar de janela. A tradução da própria voz foi descartada de propósito: ela exige criar um dispositivo de áudio virtual em cada sistema, gera atraso na conversa e aumenta muito a complexidade do app.
 
+## Idiomas
+
+- **Origem:** qualquer idioma reconhecido pelo Whisper (cerca de 99) e entendido pelo modelo de IA, desde que "Idioma falado" esteja em "Detectar automaticamente" (padrão). Ver [transcricao.md](transcricao.md).
+- **Destino:** o idioma de "Idioma das respostas", um campo livre. Não é fixo em português: escrever "English" ou "Español" muda a legenda (e as respostas do Lumen) para esse idioma.
+
 ## Como usar
 
 1. **Configurações → Respostas → "Traduzir o que os outros falam"**.
@@ -89,7 +94,7 @@ O resultado é gravado na própria fala (`line.translation`) e a fala é reenvia
 
 | Situação | Comportamento |
 |---|---|
-| Provedor sobrecarregado (429/503) | Usa a recuperação padrão de `streamCompletion`: novas tentativas e, depois, o provedor reserva com chave configurada (ex.: Gemini → Groq) |
+| Provedor lento ou sobrecarregado (429/503, sem resposta) | Modo ao vivo (`quick`): sem novas tentativas e no máximo 8 s de espera pela primeira palavra; depois vai direto para o provedor reserva com chave configurada (ex.: Gemini → Groq). O provedor que falhou fica 2 min de lado, e os lotes seguintes já vão para a reserva |
 | Sem resposta em 30 s | Lote descartado; a transcrição segue normal |
 | Resposta fora do formato | Lote descartado sem aplicar nada |
 | Falhas seguidas | Registradas no log (`[tradução]`) só nas 3 primeiras, para não poluir; o contador zera no primeiro sucesso |

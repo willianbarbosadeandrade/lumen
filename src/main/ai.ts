@@ -22,6 +22,8 @@ export interface StreamOptions {
   retried?: boolean
   /** Tarefa em segundo plano (ex.: resumo): espera mais antes de desistir de um provedor sobrecarregado. */
   patient?: boolean
+  /** Tarefa ao vivo (ex.: legenda): sem novas tentativas; se o provedor falhar, vai direto para a reserva. */
+  quick?: boolean
   /** Avisa quando a resposta precisou vir de outro provedor. */
   onFallback?: (from: string, to: ProviderId) => void
 }
@@ -310,12 +312,14 @@ export { ContextOverflowError }
 /** Roda num provedor, trocando o modelo aposentado e repetindo em caso de sobrecarga. */
 async function runWithRecovery(provider: ProviderId, o: StreamOptions, hasText: () => boolean): Promise<void> {
   // Perguntas ao vivo: até 3 tentativas rápidas. Segundo plano: espera o limite por minuto zerar.
-  const delays = o.patient ? [5000, 20_000, 60_000] : [1200, 3000]
+  const delays = o.quick ? [] : o.patient ? [5000, 20_000, 60_000] : [1200, 3000]
   for (let attempt = 0; ; attempt++) {
     // Se o provedor não mandar nem a primeira palavra em 90 s, a tentativa é dada como perdida
     // (uma conexão pendurada não pode prender o resumo ou a resposta para sempre).
     const silence = new AbortController()
-    let timer: NodeJS.Timeout | undefined = setTimeout(() => silence.abort(), provider === 'ollama' ? 300_000 : 90_000)
+    // Tarefa ao vivo espera no máximo 8 s pela primeira palavra antes de passar para a reserva.
+    const firstWordMs = provider === 'ollama' ? 300_000 : o.quick ? 8_000 : 90_000
+    let timer: NodeJS.Timeout | undefined = setTimeout(() => silence.abort(), firstWordMs)
     const attemptOpts: StreamOptions = {
       ...o,
       signal: AbortSignal.any([o.signal, silence.signal]),
@@ -328,7 +332,7 @@ async function runWithRecovery(provider: ProviderId, o: StreamOptions, hasText: 
       await runProvider(provider, attemptOpts)
       return
     } catch (e) {
-      const err = silence.signal.aborted && !o.signal.aborted && !hasText() ? new TransientError(408, provider, 'sem resposta em 90 s') : e
+      const err = silence.signal.aborted && !o.signal.aborted && !hasText() ? new TransientError(408, provider, `sem resposta em ${firstWordMs / 1000} s`) : e
       if (hasText() || o.signal.aborted) throw err
       // Modelo aposentado: troca pelo mais novo e tenta de novo.
       if (err instanceof ModelUnavailableError && (provider === 'gemini' || provider === 'groq')) {

@@ -6,29 +6,10 @@ import { getMode, getSession, getSettings, sessionAudioDir, updateSession } from
 import { transcribeFile, transcriptionAvailable } from './transcribe'
 import { beginLocalSession, localAvailable, transcribeLocal } from './localStt'
 import type { SttSpeaker } from './sttWorker'
-import { echoesOf } from './transcript'
+import { collapseRepeats, echoesOf, isJunk } from './transcript'
 import { log } from './log'
 
 const PART_MS = 5 * 60 * 1000
-
-/** Remove frases repetidas em sequência ("Mais fácil. Mais fácil.") — típico de transcrição automática. */
-export function collapseRepeats(text: string): string {
-  const sentences = text.split(/(?<=[.!?…])\s+/)
-  const out: string[] = []
-  for (const sentence of sentences) {
-    const norm = sentence.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').trim()
-    const prev = out.at(-1)?.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').trim()
-    if (norm && norm === prev) continue
-    out.push(sentence)
-  }
-  return out.join(' ').trim()
-}
-
-/** Descarta "falas" que são só ruído: uma letra, um som solto, pontuação. */
-export function isJunk(text: string): boolean {
-  const t = text.replace(/[^\p{L}\p{N}]/gu, '')
-  return t.length < 3 || /^(h+m+|a+h+|e+h+|u+m+|o+|a+)$/i.test(t)
-}
 
 type Line = TranscriptLine & { end: number }
 

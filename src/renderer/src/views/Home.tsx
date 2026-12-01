@@ -914,11 +914,17 @@ function SettingsPage() {
           <label className="grow">
             <span>Idioma falado</span>
             <select value={s.transcriptionLanguage} onChange={(e) => void patch({ transcriptionLanguage: e.target.value })}>
+              <option value="auto">Detectar automaticamente (qualquer idioma)</option>
               <option value="pt">Português</option>
               <option value="en">Inglês</option>
               <option value="es">Espanhol</option>
+              <option value="fr">Francês</option>
+              <option value="de">Alemão</option>
+              <option value="it">Italiano</option>
               <option value="ar">Árabe</option>
-              <option value="auto">Detectar automaticamente</option>
+              <option value="hi">Hindi</option>
+              <option value="zh">Chinês</option>
+              <option value="ja">Japonês</option>
             </select>
             {s.transcriptionLanguage !== 'auto' && (
               <small className="muted">
@@ -963,7 +969,7 @@ function SettingsPage() {
         </label>
         <label className="toggle">
           <input type="checkbox" checked={s.translateOthers} onChange={(e) => void patch({ translateOthers: e.target.checked })} />
-          <span>Traduzir o que os outros falam (legenda em {s.answerLanguage || 'português'} embaixo de cada fala)</span>
+          <span>Traduzir o que os outros falam (legenda em {s.answerLanguage || 'português'} embaixo de cada fala; o idioma é o de “Idioma das respostas”)</span>
         </label>
         <label className="toggle">
           <input type="checkbox" checked={s.launchHidden} onChange={(e) => void patch({ launchHidden: e.target.checked })} />
