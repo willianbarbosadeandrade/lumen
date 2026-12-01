@@ -4,8 +4,9 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { initMain as initLoopback } from 'electron-audio-loopback'
-import { SHORTCUT_ALTERNATES, SHORTCUTS, type AskRequest, type ShortcutStatus, type Mode, type PermissionKind, type Settings, type ShortcutName, type Speaker } from '@shared/types'
-import { promptBudget, testProvider } from './ai'
+import { SHORTCUT_ALTERNATES, SHORTCUTS, type AskRequest, type ShortcutStatus, type Mode, type PermissionKind, type Settings, type ShortcutName, type Speaker, type TranscriptLine } from '@shared/types'
+import { promptBudget, streamCompletion, testProvider } from './ai'
+import { LiveTranslator } from './translate'
 import { humanizeError } from './errors'
 import { autoTitle, REPLACEABLE, runAsk, sessionToMarkdown } from './assistant'
 import { captureScreen } from './capture'
@@ -565,6 +566,24 @@ function registerIpc(): void {
     return s ? sessionToMarkdown(s) : ''
   })
 
+  // Legenda traduzida: o que os outros falam ganha uma linha no idioma das respostas.
+  const translator = new LiveTranslator({
+    enabled: () => store.getSettings().translateOthers,
+    language: () => store.getSettings().answerLanguage,
+    complete: (system, user) =>
+      streamCompletion({ system, turns: [{ role: 'user', text: user }], maxTokens: 1500, signal: AbortSignal.timeout(30_000), onText: () => {} }),
+    apply: (sessionId, id, translation) => {
+      let updated: TranscriptLine | undefined
+      store.updateSession(sessionId, (s) => {
+        const l = s.transcript.find((x) => x.id === id)
+        if (l) (l.translation = translation), (updated = { ...l })
+      })
+      // Reenvia a fala (mesmo id) já com a tradução; a barra troca a antiga pela nova.
+      if (updated) broadcast('transcript:line', { sessionId, line: updated, removed: [id] })
+    },
+    log: (m) => log.warn('[tradução]', m)
+  })
+
   // Transcrição: o renderer manda pedaços de áudio já filtrados por silêncio.
   ipcMain.handle('transcribe:chunk', async (_e, p: { sessionId: string; speaker: Speaker; audio: ArrayBuffer; mime: string; at: number }) => {
     // O final do que já foi dito vai como contexto: mantém nomes e termos consistentes.
@@ -589,6 +608,7 @@ function registerIpc(): void {
     })
     if (dropped) return null
     broadcast('transcript:line', { sessionId: p.sessionId, line, removed })
+    translator.push(p.sessionId, line)
     return line
   })
 

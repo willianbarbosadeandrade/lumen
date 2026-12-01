@@ -65,7 +65,11 @@ export function Bar() {
     return () => ro.disconnect()
   }, [])
 
-  useEffect(() => transcriptEnd.current?.scrollIntoView({ block: 'end' }), [listening.state.lines.length, panel])
+  // Corpo entre chaves: no Chromium atual scrollIntoView() devolve uma Promise, e um efeito que
+  // devolve algo que não é função derruba a barra inteira (React: "destroy_ is not a function").
+  useEffect(() => {
+    transcriptEnd.current?.scrollIntoView({ block: 'end' })
+  }, [listening.state.lines.length, panel])
 
   const askScreen = useCallback(
     (prompt?: string, screen = true) => {
@@ -343,7 +347,10 @@ export function Bar() {
             {listening.state.lines.map((l) => (
               <div key={l.id} className={`line ${l.speaker}`}>
                 <span className="who">{l.speaker === 'me' ? 'Você' : 'Outros'}</span>
-                <span>{l.text}</span>
+                <span>
+                  {l.text}
+                  {l.translation && <span className="translation">{l.translation}</span>}
+                </span>
               </div>
             ))}
             <div ref={transcriptEnd} />

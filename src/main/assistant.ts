@@ -286,7 +286,7 @@ export function sessionToMarkdown(s: Session): string {
     parts.push('## Transcrição')
     parts.push(
       s.transcript
-        .map((l) => `- **${speakerName(l, s.speakerNames)}** (${new Date(l.at).toLocaleTimeString('pt-BR')}): ${l.text}`)
+        .map((l) => `- **${speakerName(l, s.speakerNames)}** (${new Date(l.at).toLocaleTimeString('pt-BR')}): ${l.text}${l.translation ? `\n  _${l.translation}_` : ''}`)
         .join('\n')
     )
   }

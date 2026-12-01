@@ -26,6 +26,7 @@ Projeto autoral, escrito do zero a partir de uma lista de funcionalidades observ
 | **Perguntar sobre a tela** | Captura a tela onde está o cursor (escondendo a própria barra) e responde em streaming, com Markdown e blocos de código |
 | **"O que eu digo agora?"** | Sugere uma resposta curta para falar em voz alta, com base no que acabou de ser dito |
 | **Gravação com transcrição** | Separa microfone ("Você") e áudio do sistema ("Outros"); ao parar, refaz a transcrição a partir do áudio completo, identificando quem falou |
+| **Legenda traduzida** | Opcional: traduz ao vivo o que os outros falam e mostra embaixo de cada fala ([detalhes](docs/legenda-traduzida.md)) |
 | **Ações sobre texto selecionado** | Explicar, resumir, reescrever, corrigir, traduzir e responder em qualquer app, com opção de colar o resultado no lugar |
 | **Modos com documentos** | Reuniões, vendas, atendimento e estudo, cada um com instruções próprias e PDFs ou CSVs de contexto |
 | **Histórico** | Resumo com decisões e próximos passos, transcrição com nomes editáveis e exportação em Markdown |
@@ -80,12 +81,13 @@ Requer Node 20+.
 npm install
 npm run dev          # desenvolvimento com recarga automática
 npm run typecheck    # checagem de tipos (roda antes de todo build)
+npm test             # testes automatizados (node --test)
 npm run app          # macOS: build (.dmg em ~/Library/Caches/Lumen-build, fora do iCloud) e instala em /Applications
 npm run dist:win     # Windows: instalador NSIS
 npm run dist:linux   # Linux: .deb (x64 e ARM64)
 ```
 
-**No Linux, instale pelo `.deb`** (`sudo apt install ./Lumen-<versão>-<arquitetura>.deb`): ele já traz o `xdotool`/`wtype` e o sandbox do Chromium configurado como o Ubuntu 24.04+ exige. No Ubuntu com Wayland, os atalhos são criados nas configurações do sistema pelo botão em Configurações → Atalhos; também dá para usar `lumen --gravar`, `--barra`, `--perguntar`, `--sugerir` e `--texto`.
+**No Linux, instale pelo `.deb`** (`sudo apt install ./Lumen-<versão>-<arquitetura>.deb`): ele já traz o `xdotool`/`wtype` e o sandbox do Chromium configurado como o Ubuntu 24.04+ exige. No Ubuntu com Wayland, o Lumen cria os atalhos sozinho nas configurações do sistema (Teclado → Atalhos personalizados) e roda pela camada X11 (XWayland) para a barra ficar sempre visível; também dá para usar `lumen --gravar`, `--barra`, `--perguntar`, `--sugerir` e `--texto`.
 
 No macOS, o build cria uma única vez um certificado autoassinado "Lumen Dev" no Keychain. Assim as permissões de microfone, tela e acessibilidade não se perdem a cada rebuild.
 

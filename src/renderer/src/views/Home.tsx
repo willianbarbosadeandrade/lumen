@@ -432,7 +432,10 @@ function HistoryPage() {
                   <div key={l.id} className={`line ${l.speaker} ${l.label ? 'labeled s' + (speakers.indexOf(l.label) % 4) : ''}`}>
                     <span className="who">{speakerName(l, session.speakerNames)}</span>
                     <span className="time">{new Date(l.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
-                    <span>{l.text}</span>
+                    <span>
+                      {l.text}
+                      {l.translation && <span className="translation">{l.translation}</span>}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -957,6 +960,10 @@ function SettingsPage() {
         <label className="toggle">
           <input type="checkbox" checked={s.autoSuggest} onChange={(e) => void patch({ autoSuggest: e.target.checked })} />
           <span>Sugerir uma resposta automaticamente quando alguém fizer uma pergunta na conversa</span>
+        </label>
+        <label className="toggle">
+          <input type="checkbox" checked={s.translateOthers} onChange={(e) => void patch({ translateOthers: e.target.checked })} />
+          <span>Traduzir o que os outros falam (legenda em {s.answerLanguage || 'português'} embaixo de cada fala)</span>
         </label>
         <label className="toggle">
           <input type="checkbox" checked={s.launchHidden} onChange={(e) => void patch({ launchHidden: e.target.checked })} />

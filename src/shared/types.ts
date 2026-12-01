@@ -35,6 +35,8 @@ export interface Settings {
   answerLanguage: string
   activeModeId: string
   autoSuggest: boolean
+  /** Traduz ao vivo o que os outros falam para o idioma das respostas. */
+  translateOthers: boolean
   silenceThreshold: number
   onboardingDone: boolean
   launchHidden: boolean
@@ -65,6 +67,8 @@ export interface TranscriptLine {
   at: number
   /** Quem falou, quando identificado pela voz (ex.: "Pessoa 1"). */
   label?: string
+  /** Legenda traduzida ao vivo (só falas dos outros, quando a opção está ligada). */
+  translation?: string
 }
 
 export interface ChatMessage {

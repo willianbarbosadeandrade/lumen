@@ -38,6 +38,7 @@ export const DEFAULT_SETTINGS: Settings = {
   answerLanguage: 'Português do Brasil',
   activeModeId: 'general',
   autoSuggest: false,
+  translateOthers: false,
   silenceThreshold: 0.012,
   onboardingDone: false,
   launchHidden: false,
