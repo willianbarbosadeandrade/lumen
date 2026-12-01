@@ -75,6 +75,8 @@ export function createBar(showOnReady: boolean): BrowserWindow {
   externalLinks(bar)
   load(bar, 'bar')
   const w = bar
+  // Linux (X11): o "sempre visível" pedido com a janela ainda oculta se perde; reaplica ao mostrar.
+  if (process.platform === 'linux') w.on('show', () => w.setAlwaysOnTop(true, 'screen-saver'))
   if (showOnReady) w.once('ready-to-show', () => !w.isDestroyed() && w.showInactive())
   w.on('closed', () => {
     if (bar === w) bar = null

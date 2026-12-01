@@ -46,6 +46,8 @@ export function useListening(threshold: number, autoStopMinutes = 10) {
   const recordedMs = useRef(0) // tempo acumulado antes da pausa atual
   const runStartedAt = useRef(0)
   const runToken = useRef(0) // invalida inícios atrasados quando o usuário já parou
+  const reconnect = useRef<() => Promise<void>>(async () => {})
+  const lastReconnect = useRef(0)
 
   const setStatus = (status: RecStatus, extra: Partial<ListeningState> = {}) => {
     statusRef.current = status
@@ -108,6 +110,13 @@ export function useListening(threshold: number, autoStopMinutes = 10) {
       const mic = await micStream()
       if (token !== runToken.current) return stopStream(mic) // usuário já parou
       streams.current.push(mic)
+      // Fone desconectado ou microfone trocado no meio da reunião: reabre o microfone padrão
+      // e continua a mesma sessão, em vez de seguir "gravando" silêncio.
+      mic.getAudioTracks()[0]?.addEventListener('ended', () => {
+        if (token !== runToken.current || statusRef.current !== 'recording') return
+        window.lumen.log('microfone desconectado; reabrindo o microfone padrão')
+        void reconnect.current()
+      })
       const micChunker = new SpeechChunker(mic, 'me', threshold, onChunk)
       micChunker.start()
       chunkers.current.push(micChunker)
@@ -182,6 +191,19 @@ export function useListening(threshold: number, autoStopMinutes = 10) {
     setStatus('paused', { micLevel: 0, sysLevel: 0, systemAudio: 'off' })
     await releaseCapture()
   }, [releaseCapture])
+
+  reconnect.current = async () => {
+    // Uma tentativa por minuto: um microfone que cai de novo logo em seguida não fica em ciclo.
+    if (Date.now() - lastReconnect.current < 60_000) {
+      window.lumen.log('microfone caiu de novo; sem nova tentativa')
+      setState((s) => ({ ...s, error: 'O microfone parou de enviar som. Confira o microfone nas configurações do sistema.' }))
+      return
+    }
+    lastReconnect.current = Date.now()
+    await pause()
+    await play('')
+    if (statusRef.current === 'recording') setState((s) => ({ ...s, notice: 'O microfone mudou. A gravação continuou no microfone atual.' }))
+  }
 
   /** ⏹ Stop: encerra, salva e refaz a transcrição completa a partir do áudio gravado. */
   const stop = useCallback(

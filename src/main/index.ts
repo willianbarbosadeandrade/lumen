@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, shell, Tray } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, session, shell, Tray } from 'electron'
 import { writeFile } from 'node:fs/promises'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -43,15 +43,30 @@ process.on('exit', (code) => log.info(`[app] processo saiu (código ${code})`))
 
 // Precisa rodar antes do `ready`: habilita a captura do áudio do sistema via getDisplayMedia.
 initLoopback()
-// Linux com Wayland (Ubuntu): atalhos globais só funcionam pelo portal do sistema.
-// Soma à lista de recursos já ligados (o áudio do sistema também usa enable-features).
+// Linux: o áudio do sistema vem direto do som do computador ("loopback"), sem passar pela
+// janela "Compartilhar Tela" do Ubuntu (que aparecia a cada gravação). A parte de vídeo,
+// obrigatória no pedido, é a própria barra do Lumen e é descartada em seguida.
 if (process.platform === 'linux') {
-  const features = app.commandLine.getSwitchValue('enable-features')
-  app.commandLine.appendSwitch('enable-features', [features, 'GlobalShortcutsPortal'].filter(Boolean).join(','))
+  ipcMain.removeHandler('enable-loopback-audio')
+  ipcMain.handle('enable-loopback-audio', () =>
+    session.defaultSession.setDisplayMediaRequestHandler((request, callback) => callback({ video: request.frame ?? undefined, audio: 'loopback' }))
+  )
+}
+// Linux com Wayland (Ubuntu): reabre pela camada X11 (XWayland). No Wayland puro o sistema
+// ignora "sempre visível" e a posição da janela, e a barra ficava escondida atrás dos outros
+// apps. A troca precisa vir na linha de comando (definida aqui dentro chega tarde demais).
+const relaunchingForX11 =
+  process.platform === 'linux' && process.env.XDG_SESSION_TYPE === 'wayland' && !process.argv.some((a) => a.startsWith('--ozone-platform'))
+if (relaunchingForX11) {
+  app.relaunch({ args: [...process.argv.slice(1), '--ozone-platform=x11'] })
+  app.exit(0)
 }
 
 app.setName('Lumen')
-if (!app.requestSingleInstanceLock()) app.quit()
+// Segunda cópia (ex.: `lumen --barra`): só avisa a primeira e sai na hora.
+// `app.quit()` aqui deixava a cópia seguir iniciando e ela caía no Linux.
+const primary = !relaunchingForX11 && app.requestSingleInstanceLock()
+if (!primary) app.exit(0)
 
 let tray: Tray | null = null
 const inflight = new Map<string, AbortController>()
@@ -180,6 +195,20 @@ function tryRegister(accel: string, name: ShortcutName): boolean {
 function registerShortcuts(): ShortcutStatus[] {
   globalShortcut.unregisterAll()
   const custom = store.getSettings().shortcuts ?? {}
+  if (useSystemShortcuts()) {
+    // Ubuntu (GNOME + Wayland): o sistema não entrega atalhos globais aos apps, então o Lumen
+    // grava os seus nas configurações de teclado do Ubuntu. Sem botão: acontece sozinho.
+    const list = (Object.keys(SHORTCUTS) as ShortcutName[]).map((name) => ({ name, label: SHORTCUTS[name].label, accel: custom[name] ?? SHORTCUTS[name].accel }))
+    try {
+      installGnomeShortcuts(list, process.env.APPIMAGE ?? process.execPath)
+      shortcutStatus = list.map((s) => ({ name: s.name, label: s.label, accel: s.accel, custom: !!custom[s.name], fallback: false, ok: true }))
+      broadcast('shortcuts:changed', shortcutStatus)
+      refreshTray()
+      return shortcutStatus
+    } catch (e) {
+      log.warn('[atalhos] não deu para criar no Ubuntu:', (e as Error).message)
+    }
+  }
   shortcutStatus = (Object.keys(SHORTCUTS) as ShortcutName[]).map((name) => {
     const def = SHORTCUTS[name]
     const own = custom[name]
@@ -192,6 +221,10 @@ function registerShortcuts(): ShortcutStatus[] {
   refreshTray()
   return shortcutStatus
 }
+
+let systemShortcuts: boolean | undefined
+const useSystemShortcuts = () =>
+  (systemShortcuts ??= process.platform === 'linux' && process.env.XDG_SESSION_TYPE === 'wayland' && gnomeShortcutsAvailable())
 
 const accelOf = (name: ShortcutName) => shortcutStatus.find((s) => s.name === name)?.accel ?? undefined
 
@@ -425,23 +458,10 @@ function registerIpc(): void {
     return registerShortcuts()
   })
   // Pausa os atalhos enquanto o usuário grava uma combinação nova.
-  ipcMain.handle('shortcuts:pause', () => globalShortcut.unregisterAll())
-  ipcMain.handle('shortcuts:resume', () => registerShortcuts())
-  // Ubuntu/GNOME com Wayland: cria os atalhos nas configurações do sistema.
-  ipcMain.handle('shortcuts:systemAvailable', () => gnomeShortcutsAvailable())
-  ipcMain.handle('shortcuts:installSystem', () => {
-    const custom = store.getSettings().shortcuts ?? {}
-    const list = (Object.keys(SHORTCUTS) as ShortcutName[]).map((name) => ({ name, label: SHORTCUTS[name].label, accel: custom[name] ?? SHORTCUTS[name].accel }))
-    try {
-      installGnomeShortcuts(list, process.env.APPIMAGE ?? process.execPath)
-      log.info('[atalhos] criados nas configurações do GNOME')
-      return { ok: true }
-    } catch (e) {
-      log.warn('[atalhos] GNOME:', (e as Error).message)
-      return { ok: false, error: (e as Error).message }
-    }
+  ipcMain.handle('shortcuts:pause', () => {
+    if (!useSystemShortcuts()) globalShortcut.unregisterAll()
   })
-
+  ipcMain.handle('shortcuts:resume', () => registerShortcuts())
   // Registro em arquivo e estado da gravação vindo da barra
   ipcMain.on('log', (_e, message: string) => log.warn('[barra]', String(message).slice(0, 2000)))
   ipcMain.on('rec:state', (_e, p: { status: RecState['status']; elapsed: number; sessionId?: string }) => {
@@ -638,6 +658,7 @@ app.on('second-instance', (_e, argv) => {
 })
 
 app.whenReady().then(() => {
+  if (!primary) return
   store.ensureDirs()
   // Abre as chaves já na abertura, sem travar o app se o macOS pedir a senha do Keychain.
   const keysReady = store.warmKeys().catch((e) => log.warn('[app] chaves:', (e as Error).message))

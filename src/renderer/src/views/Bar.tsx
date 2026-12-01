@@ -3,7 +3,7 @@ import { SELECTION_ACTIONS, type FinalizeStatus, type Mode, type SelectionAction
 import { Markdown } from '@/components/Markdown'
 import { Icon } from '@/components/Icon'
 import { useAsk } from '@/lib/useAsk'
-import { hint } from '@/lib/platform'
+import { hint, isMac } from '@/lib/platform'
 import { formatElapsed, useListening } from '@/lib/useListening'
 
 type Panel = 'none' | 'answer' | 'transcript' | 'modes' | 'selection'
@@ -291,12 +291,24 @@ export function Bar() {
           </button>
         </div>
       )}
+      {rec === 'recording' && listening.state.notice && (
+        <div className="toast">
+          {listening.state.notice}
+          <button className="ghost xs" onClick={listening.dismiss}>
+            OK
+          </button>
+        </div>
+      )}
       {rec === 'recording' && listening.state.systemAudio === 'failed' && (
         <div className="toast">
-          Só o microfone está ativo. Para ouvir os outros participantes, libere “Gravação de Tela e Áudio do Sistema” para o Lumen.
-          <button className="ghost xs" onClick={() => window.lumen.app.openOnboarding()}>
-            Permissões
-          </button>
+          {isMac
+            ? 'Só o microfone está ativo. Para ouvir os outros participantes, libere “Gravação de Tela e Áudio do Sistema” para o Lumen.'
+            : 'Só o microfone está ativo: o áudio do computador (os outros participantes) não foi liberado.'}
+          {isMac && (
+            <button className="ghost xs" onClick={() => window.lumen.app.openOnboarding()}>
+              Permissões
+            </button>
+          )}
         </div>
       )}
 

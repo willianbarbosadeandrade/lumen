@@ -680,34 +680,10 @@ function ShortcutRow({ sc }: { sc: ShortcutStatus }) {
 
 function ShortcutsCard() {
   const [status] = useShortcutStatus()
-  // Ubuntu com Wayland: o sistema não deixa apps registrarem atalhos; o Lumen cria nas configurações do Ubuntu.
-  const [system, setSystem] = useState<{ available: boolean; done?: boolean; error?: string }>({ available: false })
-  useEffect(() => void window.lumen.shortcuts.systemAvailable().then((available) => setSystem({ available })), [])
-  const blocked = status.length > 0 && status.every((s) => !s.ok)
   return (
     <section className="card">
       <h3>Atalhos</h3>
-      {system.available && blocked ? (
-        <div className="notice-line">
-          {system.done
-            ? 'Atalhos criados nas configurações do Ubuntu (Teclado → Atalhos personalizados). Já podem ser usados.'
-            : 'Neste Ubuntu os atalhos ficam nas configurações do sistema.'}{' '}
-          {!system.done && (
-            <button
-              className="primary xs"
-              onClick={async () => {
-                const r = await window.lumen.shortcuts.installSystem()
-                setSystem((x) => ({ ...x, done: r.ok, error: r.error }))
-              }}
-            >
-              Criar atalhos no Ubuntu
-            </button>
-          )}
-          {system.error && <span className="error small"> {system.error}</span>}
-        </div>
-      ) : (
-        <p className="muted small">Clique num atalho e pressione a nova combinação (Esc cancela). Se outro app já usar a combinação, o Lumen avisa.</p>
-      )}
+      <p className="muted small">Clique num atalho e pressione a nova combinação (Esc cancela). Se outro app já usar a combinação, o Lumen avisa.</p>
       <ul className="shortcut-list">
         {status.map((sc) => (
           <ShortcutRow key={sc.name} sc={sc} />
