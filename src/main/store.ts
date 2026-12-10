@@ -36,6 +36,7 @@ export const DEFAULT_SETTINGS: Settings = {
   transcriptionProvider: 'groq',
   transcriptionLanguage: 'auto', // fixar um idioma faz o Whisper traduzir falas em outro idioma
   answerLanguage: 'Português do Brasil',
+  userName: '',
   activeModeId: 'general',
   autoSuggest: false,
   translateOthers: false,

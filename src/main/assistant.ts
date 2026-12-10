@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { speakerName, type AskRequest, type ChatMessage, type SelectionAction, type Session } from '@shared/types'
 import { ContextOverflowError, promptBudget, streamCompletion, type LlmImage, type LlmTurn, type PromptBudget } from './ai'
+import { execFileSync } from 'node:child_process'
+import { userInfo } from 'node:os'
 import { getMode, getSession, getSettings, updateSession } from './store'
 
 const SELECTION_PROMPTS: Record<SelectionAction, string> = {
@@ -16,12 +18,41 @@ const SELECTION_PROMPTS: Record<SelectionAction, string> = {
 /** Ações cujo resultado pode substituir a seleção original no outro app. */
 export const REPLACEABLE: SelectionAction[] = ['rewrite', 'fix', 'translate', 'reply']
 
+let systemName: string | undefined
+/** Primeiro nome do usuário: o das configurações ou o da conta do computador ("Willian Andrade" → "Willian"). */
+export function userFirstName(): string {
+  const own = getSettings().userName?.trim()
+  if (own) return own
+  if (systemName === undefined) {
+    systemName = ''
+    try {
+      const full =
+        process.platform === 'darwin'
+          ? execFileSync('id', ['-F'], { encoding: 'utf8', timeout: 2000 })
+          : process.platform === 'linux'
+            ? (execFileSync('getent', ['passwd', userInfo().username], { encoding: 'utf8', timeout: 2000 }).split(':')[4] ?? '').split(',')[0]
+            : ''
+      systemName = full.trim().split(/\s+/)[0] ?? ''
+    } catch {
+      /* sem nome: a IA trata o usuário só como "Eu" */
+    }
+  }
+  return systemName
+}
+
 const hhmm = (t: number) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
 
 /** Linhas da transcrição no formato "[21:07] Pessoa 1: …" (o horário ajuda a IA a situar cada assunto). */
 function transcriptLines(s: Session): string[] {
   const names = s.speakerNames ?? {}
-  return s.transcript.map((l) => `[${hhmm(l.at)}] ${l.label ? speakerName(l, names) : l.speaker === 'me' ? 'Eu' : 'Outros'}: ${l.text}`)
+  // O microfone é do usuário: suas falas aparecem como "Eu" (com o nome que a separação de vozes deu,
+  // quando há mais de uma voz no microfone). Sem isso a IA tratava "Pessoa 1" como outra pessoa.
+  const micVoices = new Set(s.transcript.filter((l) => l.speaker === 'me' && l.label).map((l) => l.label))
+  const who = (l: Session['transcript'][number]) => {
+    if (l.speaker === 'me') return micVoices.size > 1 && l.label ? `Eu (${speakerName(l, names)})` : 'Eu'
+    return l.label ? speakerName(l, names) : 'Outros'
+  }
+  return s.transcript.map((l) => `[${hhmm(l.at)}] ${who(l)}: ${l.text}`)
 }
 
 /** Divide a transcrição em blocos de até `maxChars`, sem quebrar falas no meio. */
@@ -55,10 +86,11 @@ function transcriptText(s: Session | undefined, maxChars = 12_000): string {
 }
 
 const SUMMARY_TASK =
-  '# Tarefa\nGere um resumo da reunião INTEIRA (do começo ao fim, não só o final) com: **Resumo** (4–6 frases), ' +
+  '# Tarefa\nGere um resumo da conversa INTEIRA (do começo ao fim, não só o final) com: **Resumo** (2–6 frases, proporcional ao tamanho da conversa), ' +
   '**Assuntos tratados** (em ordem, com o horário aproximado), **Decisões**, **Próximos passos** (com responsáveis quando citados) e **Pontos em aberto**.\n' +
   'Regras importantes: use SOMENTE o que está no material; não invente fatos, nomes, decisões nem próximos passos. ' +
-  'Se uma seção não tiver nada explícito, escreva "Nada mencionado". Preserve números, nomes de equipamentos, sistemas e termos técnicos. ' +
+  'Omita a seção que não tiver nada explícito (não escreva "Nada mencionado"); conversa curta pede resumo curto. ' +
+  'Use listas, não tabelas. Chame o usuário de "você". Preserve números, datas, valores, nomes de equipamentos, sistemas e termos técnicos. ' +
   'A transcrição automática pode ter palavras erradas: quando um trecho não fizer sentido, não tente adivinhar — ignore-o ou diga que ficou confuso. ' +
   'Use os nomes de quem fala exatamente como aparecem.'
 
@@ -132,6 +164,7 @@ const clip = (text: string, max: number) => (text.length > max ? text.slice(0, m
 function buildSystem(modeId: string, docsChars: number): string {
   const s = getSettings()
   const mode = getMode(modeId)
+  const name = userFirstName()
   // Divide o espaço disponível entre os documentos do modo.
   const perDoc = mode.docs.length ? Math.floor(docsChars / mode.docs.length) : 0
   const docs = mode.docs.length && perDoc > 200
@@ -143,7 +176,10 @@ function buildSystem(modeId: string, docsChars: number): string {
     `Responda em ${s.answerLanguage}, a menos que o usuário peça outro idioma.`,
     'Formate em Markdown. O usuário lê numa janela pequena: vá direto ao ponto.',
     'Se receber uma captura de tela, use-a como contexto, mas não descreva a tela inteira sem necessidade.',
-    'Na transcrição, "Eu"/"Você" é o usuário; "Outros", "Participante N" ou "Pessoa N" são as demais pessoas (o usuário pode ter renomeado). A transcrição automática pode conter erros: nunca invente o que não está escrito.'
+    `Na transcrição, "Eu" é o usuário${name ? ` (${name})` : ''}, captado pelo microfone; "Outros" e "Participante N" são as demais pessoas (o usuário pode ter renomeado). ` +
+      (name ? `Quando alguém diz "${name}", está falando com o usuário. ` : '') +
+      'Sem fone de ouvido, o microfone também capta a voz dos outros: uma fala de "Eu" que repete a de outra pessoa é eco, não do usuário. ' +
+      'A transcrição automática pode conter erros: nunca invente o que não está escrito.'
   ].join('\n') + docs
 }
 
@@ -156,7 +192,8 @@ function buildUserTurn(req: AskRequest, session: Session | undefined, transcript
       return (
         ctx +
         '# Tarefa\nCom base no que acabou de ser dito (e na tela, se houver), sugira o que eu devo falar agora. ' +
-        'Dê uma resposta pronta para falar em voz alta, em até 4 frases, e depois 1–3 tópicos de apoio.'
+        'Escreva a minha fala, dirigida às outras pessoas da conversa (nunca a mim mesmo), pronta para falar em voz alta, em até 4 frases, ' +
+        'no tom da conversa (informal se ela for informal). Depois, 1–3 tópicos de apoio.'
       )
     case 'summary':
       return ctx + SUMMARY_TASK
@@ -203,6 +240,8 @@ export async function runAsk(req: AskRequest, h: RunHandlers): Promise<{ full: s
       system: buildSystem(modeId, budget.docsChars),
       turns,
       signal: h.signal,
+      // "O que eu digo agora?" é para já: sem novas tentativas no provedor lento, vai direto para a reserva.
+      quick: req.kind === 'suggest',
       maxTokens: req.kind === 'summary' ? 1500 : 2048,
       onText: h.onText,
       onFallback: h.onFallback
@@ -263,7 +302,8 @@ export async function autoTitle(sessionId: string): Promise<void> {
       system: 'Gere um título de 3 a 6 palavras, sem aspas e sem ponto final, para a conversa a seguir.',
       turns: [{ role: 'user', text: transcriptText(s, Math.min(4000, promptBudget().transcriptChars)) }],
       maxTokens: 30,
-      signal: AbortSignal.timeout(15_000),
+      quick: true, // com o provedor principal lento, o título vem da reserva antes do limite de 30 s
+      signal: AbortSignal.timeout(30_000),
       onText: () => {}
     })
     const clean = title.trim().replace(/^["'#\s]+|["'.\s]+$/g, '').slice(0, 80)

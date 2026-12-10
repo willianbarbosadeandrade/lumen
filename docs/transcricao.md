@@ -1,6 +1,6 @@
 # Transcrição: idiomas e filtros de qualidade
 
-> Versão 0.3.10 · Vale para macOS, Windows e Linux
+> Versão 0.4.0 · Vale para macOS, Windows e Linux
 
 O Lumen transcreve duas fontes separadas: o **microfone** ("Você") e o **áudio do computador** ("Outros"). Cada fonte passa por duas transcrições:
 
@@ -39,7 +39,22 @@ O Whisper foi treinado com legendas de vídeos e, diante de **ruído, estalos ou
 | 5 | **Contexto por fonte** | `transcribe:chunk` (`index.ts`) | O final da conversa vai como contexto para o Whisper, mas só da mesma fonte: o ruído do microfone não contamina a transcrição dos outros, e vice-versa |
 | 6 | **Eco** | `isEcho` / `echoesOf` (`transcript.ts`) | Fala do microfone em que ≥ 70% das palavras foram ditas pelos outros nos 12 s anteriores ou seguintes, **somando todas as falas** desse intervalo (um trecho do microfone pode cobrir mais de uma fala dos outros) |
 
-A revisão final usa os filtros 2 (no Whisper da nuvem, quando usado como reserva), 4 e 6 sobre a transcrição feita no computador.
+## Revisão final
+
+A revisão roda no computador (sherpa-onnx: separação de vozes pyannote + impressão de voz TitaNet + Whisper turbo) sobre o áudio completo de cada fonte, em partes de 5 minutos. Desde a 0.4.0:
+
+| Etapa | Onde | O que faz |
+|---|---|---|
+| **Idioma da reunião** | `dominantLanguage` (`language.ts`) | Em "Detectar automaticamente", fixa na revisão o idioma que cobre ≥ 80% do texto ao vivo (idioma por trecho informado pela Groq; em gravações antigas, estimado pelas palavras comuns). Reunião bilíngue continua com detecção fala a fala. Sem isso, o Whisper escrevia inglês inventado em trechos curtos de uma conversa em português |
+| **Sem fala dupla** | `withoutOverlap` (`transcript.ts`) | A separação de vozes marca fala simultânea com dois trechos sobrepostos; cada instante do áudio fica com um trecho só |
+| **Folga nas bordas** | `sttWorker.ts` | Cada trecho é transcrito com 0,2 s a mais em cada ponta |
+| **Filtros da transcrição ao vivo** | `polishFinal` (`transcript.ts`) | Sons soltos, repetição, loops e frases conhecidas (filtros 3 e 4) |
+| **Eco pelo horário** | `overlappingEchoes` | Fala do microfone ao mesmo tempo que fala dos outros e com ≥ 65% das palavras deles; abaixo disso, a fala mistura voz própria e eco e fica |
+| **Voz do alto-falante** | `polishFinal` | Se ≥ 60% das falas de uma voz do microfone eram eco, as sobras curtas dessa voz também saem |
+| **Fala sem confirmação** | `unconfirmedShortLines` | Fala de até 4 palavras sem nenhuma palavra em comum com o que a transcrição ao vivo da mesma fonte ouviu em ±4 s é descartada (ruído virando palavra); respostas curtas comuns ficam |
+| **"Você"** | `polishFinal` | A voz que tem ≥ 70% da fala do microfone é o usuário e aparece como "Você" |
+
+Medido na chamada real de 05/12 (4 min, WhatsApp no alto-falante, português): a revisão antiga tinha 7 falas em inglês inventado e 6 frases repetidas por eco ou por fala simultânea; a nova não tem inglês inventado e ficou com 1 repetição, e o resumo passou a identificar corretamente o assunto (datas e preço de passagens) e a tratar o usuário por "você". Os erros que restam são de reconhecimento em áudio ruim de chamada (ex.: "vir de Ford de 22" no lugar de "vir depois do dia 22").
 
 Respostas curtas de verdade ("Ok.", "Sim.") são mantidas: só falas sem nenhuma letra útil ou com uma única letra são descartadas.
 

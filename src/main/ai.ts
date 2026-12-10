@@ -1,4 +1,4 @@
-import type { ProviderId } from '@shared/types'
+import type { ProviderHealth, ProviderId } from '@shared/types'
 import { getKey, getSettings, setSettings } from './store'
 import { ContextOverflowError, ollamaCapabilities, streamOllamaChat, thinkFilter } from './ollama'
 
@@ -24,6 +24,8 @@ export interface StreamOptions {
   patient?: boolean
   /** Tarefa ao vivo (ex.: legenda): sem novas tentativas; se o provedor falhar, vai direto para a reserva. */
   quick?: boolean
+  /** Usa este modelo no lugar do configurado (ex.: o Gemini Flash-Lite quando o Flash está sobrecarregado). */
+  model?: string
   /** Avisa quando a resposta precisou vir de outro provedor. */
   onFallback?: (from: string, to: ProviderId) => void
 }
@@ -195,6 +197,9 @@ async function streamCompat(t: CompatTarget, o: StreamOptions): Promise<void> {
         model: t.model,
         stream: true,
         [t.tokenParam]: o.maxTokens ?? 2048,
+        // Gemini "pensa" antes de responder e, no streaming, nada chega até ele terminar: raciocínio
+        // curto deixa a primeira palavra chegar em segundos (o Lumen responde coisas curtas e diretas).
+        ...(t.name === 'Gemini' ? { reasoning_effort: 'low' } : {}),
         messages: [
           { role: 'system', content: o.system },
           ...o.turns.map((turn) => {
@@ -262,7 +267,8 @@ async function runProvider(provider: ProviderId, o: StreamOptions): Promise<void
       onText: o.onText
     })
   }
-  return streamCompat(compatTarget(provider), o)
+  const t = compatTarget(provider)
+  return streamCompat(o.model ? { ...t, model: o.model } : t, o)
 }
 
 export interface PromptBudget {
@@ -317,8 +323,9 @@ async function runWithRecovery(provider: ProviderId, o: StreamOptions, hasText: 
     // Se o provedor não mandar nem a primeira palavra em 90 s, a tentativa é dada como perdida
     // (uma conexão pendurada não pode prender o resumo ou a resposta para sempre).
     const silence = new AbortController()
-    // Tarefa ao vivo espera no máximo 8 s pela primeira palavra antes de passar para a reserva.
-    const firstWordMs = provider === 'ollama' ? 300_000 : o.quick ? 8_000 : 90_000
+    // Tentativa única (quick) espera no máximo 10 s pela primeira palavra (30 s em tarefa de
+    // segundo plano, como o resumo, que manda um texto grande) antes de passar para a reserva.
+    const firstWordMs = provider === 'ollama' ? 300_000 : o.quick ? (o.patient ? 30_000 : 10_000) : 90_000
     let timer: NodeJS.Timeout | undefined = setTimeout(() => silence.abort(), firstWordMs)
     const attemptOpts: StreamOptions = {
       ...o,
@@ -358,6 +365,23 @@ async function runWithRecovery(provider: ProviderId, o: StreamOptions, hasText: 
 
 /** Provedor que acabou de falhar por sobrecarga fica de lado por 2 min (vai direto para a reserva). */
 const cooldown = new Map<ProviderId, number>()
+const GEMINI_LITE = 'gemini-flash-lite-latest'
+
+/**
+ * Saúde do provedor escolhido: falhas seguidas e o último motivo. Com 3 ou mais, a tela inicial
+ * avisa que as respostas estão vindo da reserva (em vez de trocar de provedor em silêncio para sempre).
+ */
+const health = new Map<ProviderId, ProviderHealth>()
+export const providerHealth = (): ProviderHealth[] => [...health.values()].filter((h) => h.failures > 0)
+let onHealthChange: (() => void) | undefined
+export const watchProviderHealth = (cb: () => void) => (onHealthChange = cb)
+function noteHealth(provider: ProviderId, ok: boolean, error?: string, servedBy?: ProviderId): void {
+  const prev = health.get(provider)
+  const failures = ok ? 0 : (prev?.failures ?? 0) + 1
+  if (!prev?.failures && ok) return
+  health.set(provider, { provider, failures, lastError: ok ? undefined : error, servedBy: ok ? undefined : servedBy, at: Date.now() })
+  onHealthChange?.()
+}
 
 export async function streamCompletion(o: StreamOptions): Promise<string> {
   let full = ''
@@ -367,16 +391,36 @@ export async function streamCompletion(o: StreamOptions): Promise<string> {
   const resting = (cooldown.get(primary) ?? 0) > Date.now() && backupOf()
   try {
     if (resting) throw new TransientError(503, primary, 'em pausa após falhas recentes')
-    await runWithRecovery(primary, wrapped, () => !!full)
+    // Gemini Flash tem o Flash-Lite como reserva imediata: uma tentativa só (sem as esperas de
+    // 5–60 s), e as novas tentativas ficam para o Lite.
+    const liteBackup = primary === 'gemini' && !/lite/.test(getSettings().geminiModel)
+    await runWithRecovery(primary, liteBackup ? { ...wrapped, quick: true } : wrapped, () => !!full)
+    noteHealth(primary, true)
   } catch (err) {
-    if (!(err instanceof TransientError) || full || o.signal.aborted) throw err
+    if (!(err instanceof TransientError) || full || o.signal.aborted) {
+      if (!o.signal.aborted && !full) noteHealth(primary, false, (err as Error).message)
+      throw err
+    }
     if (!resting) cooldown.set(primary, Date.now() + 120_000)
+    // Gemini sobrecarregado ("high demand"): o Flash-Lite, da mesma conta, costuma ter folga e
+    // continua lendo a tela (a Groq não lê imagens). Só depois vai para outro provedor.
+    if (primary === 'gemini' && !/lite/.test(getSettings().geminiModel)) {
+      try {
+        await runWithRecovery('gemini', { ...wrapped, model: GEMINI_LITE }, () => !!full)
+        if (!resting) console.warn(`[lumen] gemini sobrecarregado (${err.message.slice(0, 120)}); respondeu o ${GEMINI_LITE}`)
+        return full
+      } catch (liteErr) {
+        if (full || o.signal.aborted) throw liteErr
+      }
+    }
     // Plano B: o provedor continua sobrecarregado; responde por outro que esteja configurado.
     const backup = backupOf()
+    if (!resting) noteHealth(primary, false, err.message, backup)
     if (!backup) {
       throw new Error(`O ${err.provider} está sobrecarregado agora. Tentei 3 vezes; tente de novo em alguns segundos ou configure a Groq como reserva.`)
     }
-    console.warn(`[lumen] ${primary} sobrecarregado; respondendo com ${backup}`)
+    // O motivo vai para o registro: "sobrecarregado" sozinho não diz se é cota, servidor ou demora.
+    if (!resting) console.warn(`[lumen] ${primary} falhou (${err.message.slice(0, 160)}); respondendo com ${backup}`)
     o.onFallback?.(err.provider, backup)
     await runWithRecovery(backup, wrapped, () => !!full)
   }
@@ -426,20 +470,46 @@ export async function testProvider(provider: ProviderId): Promise<{ ok: boolean;
     }
     const key = getKey(provider)
     if (!key) return { ok: false, message: 'Sem chave salva.' }
-    let res: Response
-    if (provider === 'anthropic') {
-      res = await fetch('https://api.anthropic.com/v1/models?limit=1', {
-        headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' }
-      })
-    } else {
-      const base = {
-        openai: 'https://api.openai.com/v1',
-        groq: 'https://api.groq.com/openai/v1',
-        gemini: 'https://generativelanguage.googleapis.com/v1beta/openai'
-      }[provider]
-      res = await fetch(`${base}/models`, { headers: { authorization: `Bearer ${key}` } })
+    // Teste de verdade: uma resposta curtíssima do modelo configurado. Listar modelos passa mesmo
+    // com a cota esgotada ou o modelo fora do ar, e o teste dizia "Conectado" sem estar.
+    const ping = async (model?: string) => {
+      const t0 = Date.now()
+      await runProvider(provider, { system: 'Responda apenas: ok', turns: [{ role: 'user', text: 'ok' }], maxTokens: 16, model, signal: AbortSignal.timeout(25_000), onText: () => {} })
+      noteHealth(provider, true)
+      cooldown.delete(provider)
+      return ((Date.now() - t0) / 1000).toFixed(1)
     }
-    return res.ok ? { ok: true, message: 'Conectado.' } : { ok: false, message: `Falhou (${res.status}). Confira a chave.` }
+    try {
+      return { ok: true, message: `Funcionando (resposta em ${await ping()} s).` }
+    } catch (e) {
+      // O modelo configurado não respondeu: tenta o modelo estável mais novo da conta e, se ele
+      // responder, passa a usá-lo (o Google e a Groq trocam e aposentam modelos com frequência).
+      if (provider === 'gemini' || provider === 'groq') {
+        const key = provider === 'gemini' ? 'geminiModel' : 'groqModel'
+        const before = getSettings()[key]
+        const alt = await latestModel(provider)
+        if (alt && alt !== before) {
+          setSettings({ [key]: alt })
+          try {
+            return { ok: true, message: `O modelo ${before} não respondeu; troquei para ${alt}, que respondeu em ${await ping()} s.` }
+          } catch {
+            setSettings({ [key]: before })
+          }
+        }
+      }
+      const msg = (e as Error).name === 'TimeoutError' ? 'sem resposta em 25 s' : (e as Error).message
+      if (provider === 'gemini' && e instanceof TransientError) {
+        try {
+          const secs = await ping(GEMINI_LITE)
+          return { ok: true, message: `O Gemini Flash está sobrecarregado agora (${e.status}); o Flash-Lite respondeu em ${secs} s e o Lumen passa para ele sozinho enquanto isso.` }
+        } catch {
+          /* os dois fora: segue com a mensagem do Flash */
+        }
+      }
+      if (/429|quota|exhausted|rate/i.test(msg)) return { ok: false, message: `Limite da conta atingido (cota grátis esgotada ou excesso de pedidos): ${msg.slice(0, 220)}` }
+      if (!(e instanceof TransientError) && !/timeout|sem resposta/i.test(msg)) return { ok: false, message: msg.slice(0, 300) }
+      return { ok: false, message: `Fora do ar ou lento agora: ${msg.slice(0, 220)}` }
+    }
   } catch (e) {
     return {
       ok: false,

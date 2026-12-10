@@ -108,3 +108,127 @@ export function keepSegment(s: WhisperSegment): boolean {
   if ((s.compression_ratio ?? 0) > 2.4) return false
   return true
 }
+
+export type Timed = TranscriptLine & { end: number }
+
+/**
+ * Eco pelos horários exatos (revisão final): uma fala do microfone que acontece ao mesmo tempo
+ * que fala dos outros e repete a maior parte das palavras deles é o alto-falante captado pelo
+ * microfone. O horário já confirma o eco, então o limiar de texto é um pouco menor que o do eco ao vivo; abaixo dele a fala mistura voz própria e eco e fica.
+ */
+export function overlappingEchoes(lines: Timed[], minTextOverlap = 0.65): string[] {
+  const them = lines.filter((l) => l.speaker === 'them' && l.end > l.at)
+  return lines
+    .filter((m) => {
+      if (m.speaker !== 'me' || m.end <= m.at) return false
+      const words = normalize(m.text)
+      if (!words.length) return false
+      const dur = m.end - m.at
+      const during = them.filter((t) => Math.min(m.end, t.end) - Math.max(m.at, t.at) > 0.4 * Math.min(dur, t.end - t.at))
+      if (!during.length) return false
+      return overlap(words, during.flatMap((t) => normalize(t.text))) >= minTextOverlap
+    })
+    .map((m) => m.id)
+}
+
+// Frases que modelos de transcrição costumam "alucinar" em trechos de silêncio ou ruído.
+const HALLUCINATIONS = [
+  /^obrigad[oa]( por assistir)?[.!]?$/i,
+  /^legendas? (pela|por) .*$/i,
+  /^(inscreva-se|se inscreva).*$/i,
+  /^thanks? for watching[.!]?$/i,
+  /^tchau[.!]?$/i,
+  /^\.+$/,
+  /^♪+$/,
+  // Palavra solta que o Whisper escreve diante de ruído ou eco curto.
+  /^(so|you)[.!?]?$/i,
+  // Frases que o Whisper inventa com silêncio ou som de fundo (vêm de legendas usadas no treino).
+  /субтитр/i,
+  /dimatorzok/i,
+  /продолжение следует/i,
+  /amara\.org/i,
+  /^(obrigad[oa] por assistir|thanks? for watching|please subscribe|like and subscribe)[.!]?$/i
+]
+
+export const isHallucination = (text: string) => !text.trim() || HALLUCINATIONS.some((r) => r.test(text.trim()))
+
+/** Junta trechos curtos e seguidos da mesma pessoa numa fala só (leitura mais natural). */
+export function mergeAdjacent(lines: Timed[], gapMs = 1500): TranscriptLine[] {
+  const out: Timed[] = []
+  for (const l of lines) {
+    const prev = out.at(-1)
+    if (prev && prev.speaker === l.speaker && prev.label === l.label && l.at - prev.at < 60_000 && prev.text.length < 600 && l.at - prev.end <= gapMs) {
+      prev.text = `${prev.text} ${l.text}`.replace(/\s+/g, ' ')
+      prev.end = l.end
+      continue
+    }
+    out.push({ ...l })
+  }
+  return out.map(({ id, speaker, text, at, label }) => (label ? { id, speaker, text, at, label } : { id, speaker, text, at }))
+}
+
+// Respostas curtas que existem de verdade mesmo quando a transcrição ao vivo não as registrou.
+const SHORT_REPLIES = new Set('sim não nao foi ok okay tá ta aham ahã beleza claro isso exato certo pode ótimo otimo yes no yeah sure right'.split(' '))
+
+/**
+ * Fala curta da revisão (até 4 palavras) que não tem nenhuma palavra em comum com o que a
+ * transcrição ao vivo da mesma fonte ouviu naquele momento: costuma ser ruído que o Whisper
+ * transformou em palavras ("Front win", "Bal? Bal?"). Respostas curtas comuns ("Foi.", "Sim.") ficam.
+ */
+export function unconfirmedShortLines(lines: Timed[], live: Pick<TranscriptLine, 'speaker' | 'text' | 'at'>[], slackMs = 4000): string[] {
+  return lines
+    .filter((f) => {
+      const words = normalize(f.text)
+      if (!words.length || words.length > 4 || words.every((w) => SHORT_REPLIES.has(w))) return false
+      const heard = live.filter((l) => l.speaker === f.speaker && l.at >= f.at - slackMs && l.at <= f.end + slackMs)
+      if (!heard.length) return false // a transcrição ao vivo não ouviu nada aqui: não há como confirmar nem negar
+      return overlap(words, heard.flatMap((l) => normalize(l.text))) === 0
+    })
+    .map((f) => f.id)
+}
+
+/**
+ * Pós-processamento da revisão final (puro, testável): os mesmos filtros da transcrição ao vivo,
+ * eco por texto e por horário, falas curtas sem confirmação e junção de trechos seguidos.
+ */
+export function polishFinal(lines: Timed[], live: TranscriptLine[]): TranscriptLine[] {
+  for (const l of lines) l.text = cleanSpeech(l.text)
+  const kept = lines.filter((l) => l.text && !isHallucination(l.text)).sort((a, b) => a.at - b.at)
+  // Os trechos que vieram da própria transcrição ao vivo (parte sem revisão) não são checados contra ela.
+  const revised = kept.filter((l) => l.end > l.at)
+  const drop = new Set<string>([...overlappingEchoes(kept), ...unconfirmedShortLines(revised, live)])
+  for (const l of kept) if (l.speaker === 'them') echoesOf(l, kept, 8000).forEach((x) => drop.add(x))
+  // "Voz do alto-falante" no microfone: a separação de vozes costuma dar um nome próprio ao som da
+  // chamada captado pelo microfone. Se a maior parte das falas desse nome era eco, as sobras curtas
+  // dele também são ("E aí tem meu t").
+  for (const label of new Set(kept.filter((l) => l.speaker === 'me' && l.label).map((l) => l.label))) {
+    const own = kept.filter((l) => l.speaker === 'me' && l.label === label)
+    if (own.length >= 4 && own.filter((l) => drop.has(l.id)).length / own.length >= 0.6)
+      for (const l of own) if (normalize(l.text).length <= 4) drop.add(l.id)
+  }
+  const final = kept.filter((l) => !drop.has(l.id))
+  // A voz principal do microfone é o próprio usuário: aparece como "Você", não "Pessoa 1".
+  const micChars = new Map<string, number>()
+  for (const l of final) if (l.speaker === 'me' && l.label) micChars.set(l.label, (micChars.get(l.label) ?? 0) + l.text.length)
+  const total = [...micChars.values()].reduce((a, b) => a + b, 0)
+  const [main, chars] = [...micChars.entries()].sort((a, b) => b[1] - a[1])[0] ?? []
+  if (main && chars! / total >= 0.7) for (const l of final) if (l.speaker === 'me' && l.label === main) delete l.label
+  return mergeAdjacent(final)
+}
+
+export type Seg = { start: number; end: number; speaker: number }
+
+/**
+ * A separação de vozes marca fala simultânea com dois trechos que se sobrepõem; transcrever os
+ * dois repete a mesma frase com nomes diferentes. Cada instante do áudio fica com um trecho só
+ * (o que começou antes); sobras com menos de 0,3 s são descartadas.
+ */
+export function withoutOverlap(segs: Seg[]): Seg[] {
+  const out: Seg[] = []
+  for (const s of [...segs].sort((a, b) => a.start - b.start)) {
+    const prev = out.at(-1)
+    const start = prev ? Math.max(s.start, prev.end) : s.start
+    if (s.end - start >= 0.3) out.push({ ...s, start })
+  }
+  return out
+}

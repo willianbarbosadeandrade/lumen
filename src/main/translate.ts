@@ -5,6 +5,7 @@
  * voltam vazias e não ganham legenda.
  */
 import type { TranscriptLine } from '@shared/types'
+import { languageCode } from './language'
 
 export interface PendingLine {
   sessionId: string
@@ -69,6 +70,8 @@ export class LiveTranslator {
   /** Chamado a cada fala nova da transcrição ao vivo. */
   push(sessionId: string, line: TranscriptLine): void {
     if (line.speaker !== 'them' || !this.deps.enabled() || line.text.trim().length < 2) return
+    // Fala que já está no idioma de destino (idioma informado pelo Whisper): nem chama a IA.
+    if (line.lang && line.lang === languageCode(this.deps.language())) return
     this.queue.push({ sessionId, id: line.id, text: line.text })
     if (this.queue.length >= BATCH_MAX) this.flushSoon(0)
     else if (!this.timer) this.flushSoon(BATCH_DELAY_MS)

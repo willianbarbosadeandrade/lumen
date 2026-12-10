@@ -6,27 +6,13 @@ import { getMode, getSession, getSettings, sessionAudioDir, updateSession } from
 import { transcribeFile, transcriptionAvailable } from './transcribe'
 import { beginLocalSession, localAvailable, transcribeLocal } from './localStt'
 import type { SttSpeaker } from './sttWorker'
-import { collapseRepeats, echoesOf, isJunk } from './transcript'
+import { polishFinal, type Timed } from './transcript'
+import { dominantLanguage } from './language'
 import { log } from './log'
 
 const PART_MS = 5 * 60 * 1000
 
-type Line = TranscriptLine & { end: number }
-
-/** Junta trechos curtos e seguidos da mesma pessoa numa fala só (leitura mais natural). */
-export function mergeAdjacent(lines: Line[], gapMs = 1500): TranscriptLine[] {
-  const out: Line[] = []
-  for (const l of lines) {
-    const prev = out.at(-1)
-    if (prev && prev.speaker === l.speaker && prev.label === l.label && l.at - prev.at < 60_000 && prev.text.length < 600 && l.at - prev.end <= gapMs) {
-      prev.text = `${prev.text} ${l.text}`.replace(/\s+/g, ' ')
-      prev.end = l.end
-      continue
-    }
-    out.push({ ...l })
-  }
-  return out.map(({ id, speaker, text, at, label }) => (label ? { id, speaker, text, at, label } : { id, speaker, text, at }))
-}
+type Line = Timed
 
 /** Resultado de uma parte, guardado em disco para não refazer o que já deu certo. */
 interface PartResult {
@@ -67,7 +53,8 @@ async function transcribePart(
   context: string,
   known: string[],
   engines: Engine[],
-  onEngineError: (engine: Engine, msg: string) => void
+  onEngineError: (engine: Engine, msg: string) => void,
+  language: string
 ): Promise<PartResult> {
   const errors: string[] = []
   const wavPath = part.wav ? join(dir, part.wav) : null
@@ -76,8 +63,7 @@ async function transcribePart(
     try {
       if (engine === 'local') {
         if (!wavPath || !existsSync(wavPath)) continue // o motor local lê o WAV 16 kHz
-        const lang = getSettings().transcriptionLanguage
-        const r = await transcribeLocal({ wavPath, prefix, language: lang && lang !== 'auto' ? lang : '', numSpeakers: 0 })
+        const r = await transcribeLocal({ wavPath, prefix, language, numSpeakers: 0 })
         return {
           engine,
           lines: r.lines.map((l) => ({ label: l.label, text: l.text, offsetMs: Math.round(l.start * 1000), endMs: Math.round(l.end * 1000) })),
@@ -133,6 +119,11 @@ export async function finalizeSession(id: string, opts: { force?: boolean; onSta
       if (order.length > 1) order = order.filter((e) => e !== engine)
     }
     const vocabulary = getMode(session.modeId).name
+    // Idioma da revisão: o escolhido nas configurações ou, em "Detectar automaticamente", o idioma
+    // principal da reunião (detectado ao vivo). Adivinhar o idioma em cada trecho curto faz o
+    // Whisper escrever inglês inventado numa conversa em português.
+    const fixed = getSettings().transcriptionLanguage
+    const language = fixed && fixed !== 'auto' ? fixed : dominantLanguage(live) ?? ''
     const lines: Line[] = []
     const known: Record<'me' | 'them', string[]> = { me: [], them: [] }
     let done = 0
@@ -140,7 +131,7 @@ export async function finalizeSession(id: string, opts: { force?: boolean; onSta
     const engines = new Set<string>()
     const errors: string[] = []
     emit({ sessionId: id, state: 'running', done, total: parts.length })
-    log.info(`[finalize] ${id}: ${parts.length} partes, motores: ${order.join(' → ') || 'nenhum'}`)
+    log.info(`[finalize] ${id}: ${parts.length} partes, motores: ${order.join(' → ') || 'nenhum'}, idioma: ${language || 'automático'}`)
 
     // Motor local: pessoas novas nesta sessão, mais as vozes já reconhecidas em partes guardadas.
     if (order.includes('local')) {
@@ -161,7 +152,7 @@ export async function finalizeSession(id: string, opts: { force?: boolean; onSta
       if (!result) {
         const context = lines.filter((l) => l.speaker === part.speaker).slice(-8).map((l) => l.text).join(' ') || vocabulary
         try {
-          result = await transcribePart(dir, part, context, known[part.speaker], order, onEngineError)
+          result = await transcribePart(dir, part, context, known[part.speaker], order, onEngineError, language)
           writeFileSync(cache, JSON.stringify(result))
           log.info(`[finalize] ${part.file}: ${result.engine}, ${result.lines.length} falas`)
         } catch (e) {
@@ -197,12 +188,7 @@ export async function finalizeSession(id: string, opts: { force?: boolean; onSta
       for (const l of live) if (l.speaker === speaker && l.at >= lastEnd) lines.push({ ...l, id: randomUUID(), end: l.at })
     }
 
-    for (const l of lines) l.text = collapseRepeats(l.text)
-    const kept = lines.filter((l) => !isJunk(l.text)).sort((a, b) => a.at - b.at)
-    // Remove o eco: fala dos outros captada também pelo microfone (alto-falantes).
-    const echoIds = new Set<string>()
-    for (const l of kept) if (l.speaker === 'them') echoesOf(l, kept, 8000).forEach((x) => echoIds.add(x))
-    const finalLines = mergeAdjacent(kept.filter((l) => !echoIds.has(l.id)))
+    const finalLines = polishFinal(lines, live)
 
     if (fallbackParts === parts.length) {
       updateSession(id, (s) => {

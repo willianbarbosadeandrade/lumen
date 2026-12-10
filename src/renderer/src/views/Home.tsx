@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import {
   speakerName,
   PROVIDERS,
+  type ProviderHealth,
   SHORTCUTS,
   type ProviderId,
   type ShortcutName,
@@ -108,7 +109,15 @@ function HomePage({ go }: { go: (r: Route) => void }) {
   const [keys, setKeys] = useState<KeyStatus | null>(null)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [recent, setRecent] = useState<SessionMeta[]>([])
+  const [health, setHealth] = useState<ProviderHealth[]>([])
+  const [testMsg, setTestMsg] = useState<{ ok: boolean; message: string } | null>(null)
   const [shortcuts] = useShortcutStatus()
+  useEffect(() => {
+    void window.lumen.keys.health().then(setHealth)
+    return window.lumen.keys.onHealth(setHealth)
+  }, [])
+  // O provedor escolhido falhou 3 vezes seguidas: as respostas estão vindo da reserva.
+  const failing = settings ? health.find((h) => h.provider === settings.provider && h.failures >= 3) : undefined
   const toggleAccel = shortcuts.find((x) => x.name === 'toggle-bar')?.accel ?? SHORTCUTS['toggle-bar'].accel
 
   useEffect(() => {
@@ -196,6 +205,18 @@ function HomePage({ go }: { go: (r: Route) => void }) {
               </li>
             ))}
           </ul>
+          {failing && (
+            <div className="notice-line warn">
+              <span>
+                {PROVIDERS.find((p) => p.id === failing.provider)?.label ?? failing.provider} falhou nas últimas {failing.failures} respostas
+                {failing.servedBy ? ` e o Lumen está respondendo pela ${PROVIDERS.find((p) => p.id === failing.servedBy)?.label ?? failing.servedBy}` : ''}.
+                {testMsg && <small className={`block ${testMsg.ok ? 'ok-text' : 'error-text'}`}>{testMsg.message}</small>}
+              </span>
+              <button className="ghost xs" onClick={async () => setTestMsg(await window.lumen.keys.test(failing.provider))}>
+                Testar
+              </button>
+            </div>
+          )}
         </section>
       </div>
 
@@ -953,6 +974,15 @@ function SettingsPage() {
         <label>
           <span>Idioma das respostas</span>
           <input value={s.answerLanguage} onChange={(e) => setS({ ...s, answerLanguage: e.target.value })} onBlur={() => void patch({ answerLanguage: s.answerLanguage })} />
+        </label>
+        <label>
+          <span>Seu nome (para a IA saber quem é você na conversa)</span>
+          <input
+            value={s.userName ?? ''}
+            placeholder="Vazio: usa o nome da conta do computador"
+            onChange={(e) => setS({ ...s, userName: e.target.value })}
+            onBlur={() => void patch({ userName: (s.userName ?? '').trim() })}
+          />
         </label>
         <label>
           <span>Parar a escuta automaticamente</span>

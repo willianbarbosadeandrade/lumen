@@ -33,6 +33,8 @@ export interface Settings {
   transcriptionProvider: TranscriptionProviderId
   transcriptionLanguage: string
   answerLanguage: string
+  /** Como o usuário se chama (vazio = nome da conta do computador). Usado para a IA saber quem é "Eu". */
+  userName: string
   activeModeId: string
   autoSuggest: boolean
   /** Traduz ao vivo o que os outros falam para o idioma das respostas. */
@@ -69,6 +71,8 @@ export interface TranscriptLine {
   label?: string
   /** Legenda traduzida ao vivo (só falas dos outros, quando a opção está ligada). */
   translation?: string
+  /** Idioma da fala (ISO 639-1), quando conhecido. */
+  lang?: string
 }
 
 export interface ChatMessage {
@@ -214,4 +218,14 @@ export const SELECTION_ACTIONS: { id: SelectionAction; label: string }[] = [
 export function speakerName(line: Pick<TranscriptLine, 'speaker' | 'label'>, names: Record<string, string> = {}): string {
   if (line.label) return names[line.label] || line.label
   return line.speaker === 'me' ? 'Você' : 'Outros'
+}
+
+/** Provedor de IA com falhas seguidas (a tela inicial avisa a partir de 3). */
+export interface ProviderHealth {
+  provider: ProviderId
+  failures: number
+  lastError?: string
+  /** Provedor que está respondendo no lugar dele. */
+  servedBy?: ProviderId
+  at: number
 }

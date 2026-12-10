@@ -10,6 +10,7 @@ import type {
   PermissionKind,
   PermissionsStatus,
   ProviderId,
+  ProviderHealth,
   SelectionAction,
   Session,
   SessionMeta,
@@ -39,7 +40,10 @@ const api = {
   keys: {
     status: (): Promise<KeyStatus> => ipcRenderer.invoke('keys:status'),
     set: (name: KeyName, value: string): Promise<KeyStatus> => ipcRenderer.invoke('keys:set', name, value),
-    test: (name: ProviderId): Promise<{ ok: boolean; message: string }> => ipcRenderer.invoke('keys:test', name)
+    test: (name: ProviderId): Promise<{ ok: boolean; message: string }> => ipcRenderer.invoke('keys:test', name),
+    /** Provedores com falhas seguidas (ex.: Gemini sem cota respondendo pela Groq). */
+    health: (): Promise<ProviderHealth[]> => ipcRenderer.invoke('ai:health'),
+    onHealth: (cb: (h: ProviderHealth[]) => void) => on('ai:health', cb)
   },
   modes: {
     list: (): Promise<Mode[]> => ipcRenderer.invoke('modes:list'),

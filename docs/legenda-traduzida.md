@@ -94,7 +94,7 @@ O resultado é gravado na própria fala (`line.translation`) e a fala é reenvia
 
 | Situação | Comportamento |
 |---|---|
-| Provedor lento ou sobrecarregado (429/503, sem resposta) | Modo ao vivo (`quick`): sem novas tentativas e no máximo 8 s de espera pela primeira palavra; depois vai direto para o provedor reserva com chave configurada (ex.: Gemini → Groq). O provedor que falhou fica 2 min de lado, e os lotes seguintes já vão para a reserva |
+| Provedor lento ou sobrecarregado (429/503, sem resposta) | Modo ao vivo (`quick`): sem novas tentativas e no máximo 10 s de espera pela primeira palavra; depois vai direto para o provedor reserva com chave configurada (ex.: Gemini → Groq). O provedor que falhou fica 2 min de lado, e os lotes seguintes já vão para a reserva |
 | Sem resposta em 30 s | Lote descartado; a transcrição segue normal |
 | Resposta fora do formato | Lote descartado sem aplicar nada |
 | Falhas seguidas | Registradas no log (`[tradução]`) só nas 3 primeiras, para não poluir; o contador zera no primeiro sucesso |

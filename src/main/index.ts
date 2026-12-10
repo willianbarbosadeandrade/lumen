@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { initMain as initLoopback } from 'electron-audio-loopback'
 import { SHORTCUT_ALTERNATES, SHORTCUTS, type AskRequest, type ShortcutStatus, type Mode, type PermissionKind, type Settings, type ShortcutName, type Speaker, type TranscriptLine } from '@shared/types'
-import { promptBudget, streamCompletion, testProvider } from './ai'
+import { promptBudget, providerHealth, streamCompletion, testProvider, watchProviderHealth } from './ai'
 import { LiveTranslator } from './translate'
 import { humanizeError } from './errors'
 import { autoTitle, REPLACEABLE, runAsk, sessionToMarkdown } from './assistant'
@@ -370,6 +370,8 @@ function registerIpc(): void {
   ipcMain.handle('keys:status', () => store.keyStatus())
   ipcMain.handle('keys:set', (_e, name: keyof import('@shared/types').KeyStatus, value: string) => store.setKey(name, value))
   ipcMain.handle('keys:test', (_e, name: import('@shared/types').ProviderId) => testProvider(name))
+  ipcMain.handle('ai:health', () => providerHealth())
+  watchProviderHealth(() => broadcast('ai:health', providerHealth()))
 
   // Modos
   ipcMain.handle('modes:list', () => store.getModes())
@@ -589,9 +591,9 @@ function registerIpc(): void {
     // O final do que já foi dito vai como contexto: mantém nomes e termos consistentes.
     // Só falas da mesma fonte: o ruído do microfone não contamina o contexto do áudio dos outros (e vice-versa).
     const context = (store.getSession(p.sessionId)?.transcript ?? []).filter((l) => l.speaker === p.speaker).slice(-6).map((l) => l.text).join(' ')
-    const text = await transcribeChunk(p.audio, p.mime, context)
+    const { text, lang } = await transcribeChunk(p.audio, p.mime, context)
     if (!text) return null
-    const line = { id: randomUUID(), speaker: p.speaker, text, at: p.at }
+    const line: TranscriptLine = { id: randomUUID(), speaker: p.speaker, text, at: p.at, ...(lang ? { lang } : {}) }
     let removed: string[] = []
     let dropped = false
     store.updateSession(p.sessionId, (s) => {

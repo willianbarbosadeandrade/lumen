@@ -11,6 +11,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { withoutOverlap, type Seg } from './transcript'
 
 export interface SttInit {
   modelsDir: string
@@ -46,6 +47,7 @@ export interface SttResult {
 }
 
 const MAX_CHUNK = 28 // o Whisper ouve até 30 s de cada vez
+const PAD = 0.2 // folga em cada ponta do trecho (s)
 const SAME_PERSON = 0.5 // semelhança mínima entre impressões de voz para ser a mesma pessoa
 
 export const MODEL_FILES = {
@@ -152,7 +154,7 @@ export class LocalTranscriber {
     const seconds = samples.length / 16000
 
     this.diarizer.setConfig({ clustering: { numClusters: req.numSpeakers > 0 ? req.numSpeakers : -1, threshold: 1.0 } })
-    const segs: { start: number; end: number; speaker: number }[] = this.diarizer.process(samples)
+    const segs = withoutOverlap(this.diarizer.process(samples) as Seg[])
 
     // Dá a cada voz desta parte um nome que vale para a reunião toda.
     const m = this.manager(req.prefix)
@@ -197,7 +199,10 @@ export class LocalTranscriber {
     for (const c of chunks) {
       if (c.end - c.start < 0.4) continue
       const stream = this.recognizer.createStream()
-      stream.acceptWaveform({ sampleRate: 16000, samples: samples.subarray(Math.floor(c.start * 16000), Math.ceil(c.end * 16000)) })
+      // Uma folga de 0,2 s em cada ponta: o corte da separação de vozes às vezes come o início ou o fim de uma palavra.
+      const from = Math.max(0, c.start - PAD)
+      const to = Math.min(seconds, c.end + PAD)
+      stream.acceptWaveform({ sampleRate: 16000, samples: samples.subarray(Math.floor(from * 16000), Math.ceil(to * 16000)) })
       const r = await this.recognizer.decodeAsync(stream)
       const text = String(r.text ?? '').trim()
       if (text) lines.push({ label: names.get(c.speaker)!, start: c.start, end: c.end, text })
